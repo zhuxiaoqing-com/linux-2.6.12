@@ -820,6 +820,7 @@ int tcp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 		size_t size)
 {
 	struct iovec *iov;
+	 /*从通用的struct sock *sk得到struct tcp_sock *tp，其实只是一个强制类型转换，因为strcut sock是所有其它socket类型的第一个成员，所有可以直接对指针进行强制类型转换*/
 	struct tcp_sock *tp = tcp_sk(sk);
 	struct sk_buff *skb;
 	int iovlen, flags;
@@ -833,40 +834,63 @@ int tcp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 
 	/* 根据标志计算阻塞超时时间 */
 	flags = msg->msg_flags;
+	/*设置发送等待时间，如果设置了DONTWAIT，则timeo为0. 如果没有该标志，则timeo就为sock->sk_sndtimeo。
+        发送超时时间保存在sock结构的sk_sndtimeo成员中。
+        发送超时时间;默认用 SO_SNDTIMEO 参数设置
+        */
 	timeo = sock_sndtimeo(sk, flags & MSG_DONTWAIT);
 
+/*TCP只在ESTABLISHED和CLOSE_WAIT这两种状态下，接收窗口是打开的，才能接收数据。
+    因此如果不处于这两种状态，则调用sk_stream_wait_connect()等待建立起连接，一旦超时则跳转到out_err处做出错处理*/
 	/* Wait for a connection to finish. */
 	if ((1 << sk->sk_state) & ~(TCPF_ESTABLISHED | TCPF_CLOSE_WAIT))/* 只有这两种状态才能发送消息 */
 		if ((err = sk_stream_wait_connect(sk, &timeo)) != 0)/* 其它状态下等待连接正确建立，超时则进行错误处理 */
 			goto out_err;
 
+/*清除套接口发送缓冲队列已满的标志。
+    struct socket ->flags一组标志位，如下：
+    SOCK_ASYNC_NOSPACE：标识该套接口的发送队列是否已满。
+    SOCK_ASYNC_WAITDATA：标识应用程序通过recv调用时，是否在等待数据的接收。
+    SOCK_NOSPACE：标识非异步的情况下该套接口的发送队列是否已满。
+    SOCK_PASSCRED：用于标识是否设置了SO_PASSCRE套接口选项。
+    SOCK_PASSSEC：用于标识是否设置了SO_PASSSEC选项。*/
 	/* This should be in poll */
 	clear_bit(SOCK_ASYNC_NOSPACE, &sk->sk_socket->flags);
 
+ /*调用tcp_send_mss获取当前有效mss即mss_now和数据段的最大长度即size_goal。
+    在此传入是否标识MSG_OOB位，这是因为MSG_OOB是判断是否支持GSO的条件之一，而紧急数据不支持GSO。
+    mss_now:当前的最大报文分段长度(Maxitum Segment Size)。
+    size_goal:发送数据报到达网络设备时数据段的最大长度，该长度用来分割数据。TCP发送报文时，每个SKB的大小不能超过该值。
+    在不支持GSO的情况下，size_goal就等于mss_now，而如果支持GSO，则size_goal会是MSS的整数倍。数据报发送到网络设备后再由网络设备根据MSS进行分割。*/
 	/* 获得有效的MSS，如果支持OOB，则不能支持TSO，MSS则应当是比较小的值 */
 	mss_now = tcp_current_mss(sk, !(flags&MSG_OOB));
 
 	/* Ok commence sending. */
+	/*获取待发送数据块块数和数据指针，同时清零copied，copied是已经从用户数据块复制到SKB的字节数。*/
 	/* 获取待发送数据块数及数据块指针 */
 	iovlen = msg->msg_iovlen;
 	iov = msg->msg_iov;
 	/* copied表示从用户数据块复制到skb中的字节数。 */
 	copied = 0;
 
+ /*在开始分段前，初始化错误码为EPIPE，然后判断此时套接口是否存在错误，以及该套接口是否允许发送数据，如果有错误或不允许发送数据，则跳转到do_err处做出错处理。*/
 	err = -EPIPE;
 	/* 如果套接口存在错误，则不允许发送数据，返回EPIPE错误 */
 	if (sk->sk_err || (sk->sk_shutdown & SEND_SHUTDOWN))
 		goto do_error;
 
+/*分段过程是由两个循环来控制的，外层循环控制是否所有用户数据块都已复制完成。
+    首先获取每个数据块的长度及指针，同时将数据块指针指向下一个数据块，为复制下一个数据块做准备。*/
 	while (--iovlen >= 0) {/* 处理所有待发送数据块 */
 		int seglen = iov->iov_len;
 		unsigned char __user *from = iov->iov_base;
 
 		iov++;
-
+/*分段过程的内层循环控制每个数据块是否复制完成。*/
 		while (seglen > 0) {/* 处理单个数据块中的所有数据 */
 			int copy;
 
+            /*获取传输控制块发送队列的尾部的那个SKB，因为只有队尾的那个SKB才有可能存在剩余空间的。*/
 			skb = sk->sk_write_queue.prev;
 
 			if (!sk->sk_send_head ||/* 发送队列为空，前面取得的skb无效 */
@@ -900,6 +924,8 @@ new_segment:
 			if (copy > seglen)/* 要复制的数据不能大于当前段的长度 */
 				copy = seglen;
 
+              /*判断skb的线性存储区底部是否还有空间。如果还有，则进一步测试底部剩余空间是否小于copy，如果是则再次调整待复制数据长度copy。
+                到此为止已经计算除了本次需要复制数据的长度，接下来调用skb_add_data从用户空间复制长度为copy的数据到skb中。如果复制失败，则跳转到do_fault处。*/
 			/* Where to copy to? */
 			if (skb_tailroom(skb) > 0) {/* skb线性存储区底部还有空间 */
 				/* We have some space in skb head. Superb! */
