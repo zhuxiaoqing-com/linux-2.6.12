@@ -902,7 +902,7 @@ new_segment:
 				 */
 				if (!sk_stream_memory_free(sk))/* 发送队列中数据长度达到发送缓冲区的上限，等待缓冲区 */
 					goto wait_for_sndbuf;
-
+ 
 				skb = sk_stream_alloc_pskb(sk, select_size(sk, tp),
 							   0, sk->sk_allocation);/* 分配新的skb */
 				if (!skb)/* 分配失败，说明系统内存不足，等待 */
