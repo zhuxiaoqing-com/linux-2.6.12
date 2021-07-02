@@ -2369,14 +2369,14 @@ __setup("hashdist=", set_hashdist);
  *   quantity of entries
  * - limit is the number of hash buckets, not the total allocation size
  */
-void *__init alloc_large_system_hash(const char *tablename,
-				     unsigned long bucketsize,
-				     unsigned long numentries,
-				     int scale,
-				     int flags,
-				     unsigned int *_hash_shift,
-				     unsigned int *_hash_mask,
-				     unsigned long limit)
+void *__init alloc_large_system_hash(const char *tablename,// 表名字
+				     unsigned long bucketsize, // 每个元素的尺寸
+				     unsigned long numentries, // 这个是元素的个数，可以取0，由系统来确定，这时可能即使你给了值，系统也会把它变为最接近的2的幂
+				     int scale, // 散列度，根据scale获得数组元素个数，取值有13、14、15、17之类的，numentries >>= (scale - PAGE_SHIFT)。
+				     int flags, // 可取HASH_EARLY或0。
+				     unsigned int *_hash_shift, // 用于返回元素个数的以2为底的对数，也就是表示元素个数这个数值所用的比特数
+				     unsigned int *_hash_mask, // 用于返回*_hash_shift个比特所能表示的最大数-1
+				     unsigned long limit) // 哈希表表元数上下限，不是分配内存的总尺寸，不要弄混了。如果给个0值，那么系统使用1/16内存所能容纳的元素数作为哈希表表元数。
 {
 	unsigned long long max = limit;
 	unsigned long log2qty, size;
