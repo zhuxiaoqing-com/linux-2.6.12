@@ -883,6 +883,7 @@ int tcp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
     首先获取每个数据块的长度及指针，同时将数据块指针指向下一个数据块，为复制下一个数据块做准备。*/
 	while (--iovlen >= 0) {/* 处理所有待发送数据块 */
 		int seglen = iov->iov_len;
+		// 数据区地址
 		unsigned char __user *from = iov->iov_base;
 
 		iov++;
