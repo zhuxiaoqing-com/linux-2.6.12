@@ -3,6 +3,7 @@
   <component name="ProjectModuleManager">
     <modules>
       <module fileurl="file://$PROJECT_DIR$/.idea/linux-2.6.12.iml" filepath="$PROJECT_DIR$/.idea/linux-2.6.12.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/linux-2.6.122.iml" filepath="$PROJECT_DIR$/.idea/linux-2.6.122.iml" />
     </modules>
   </component>
 </project>

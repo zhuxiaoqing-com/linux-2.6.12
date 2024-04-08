@@ -149,14 +149,14 @@ struct sk_buff *alloc_skb(unsigned int size, int gfp_mask)
 	 */
 	size = SKB_DATA_ALIGN(size);
 	/**
-	 * skb_shared_info 块主要用来处理 IP 分片
+	 * skb_shared_info 块主要用来处理 IP 分片  skb_shared_info 在缓冲区的底部； 所以这里要申请缓存区和 额外申请skb_shared_info大小
 	 */
 	data = kmalloc(size + sizeof(struct skb_shared_info), gfp_mask);
 	if (!data)
 		goto nodata;
 
 	/**
-	 * 初始化分配的缓冲区数据字段。
+	 * 初始化分配的缓冲区数据字段。 初始化到 truesize 字段 truesize后面的字段下面代码初始化
 	 */
 	memset(skb, 0, offsetof(struct sk_buff, truesize));
 	skb->truesize = size + sizeof(struct sk_buff);
