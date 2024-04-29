@@ -163,12 +163,16 @@ int qdisc_restart(struct net_device *dev)
 			 * 上层函数qdisc_run已经判断了队列状态，这时重新检测，这不是多余的。
 			 * 当qdisc_run调用netif_queue_stopped时，驱动锁还没有被获得，当锁被获得时，另外一个CPU已经发送了一些包，网卡可能已经没有空间了.
 			 * 因此，之前的netif_queue_stopped可能会返回FALSE，但是现在返回TRUE。
+			 *
+			 * 返回出队列的状态：允许或者禁止。 是否有 __LINK_STATE_XOFF 状态
 			 */
 			if (!netif_queue_stopped(dev)) {
 				int ret;
 				/**
 				 * netdev_nit表示注册的协议数量。
 				 * 如果有注册的协议，dev_queue_xmit_nit被用来分发帧的拷贝给每一个注册的协议。
+				 *
+				 * 代表的是以注册的协议探嗅器数目
 				 */
 				if (netdev_nit)
 					dev_queue_xmit_nit(skb, dev);
@@ -226,8 +230,8 @@ int qdisc_restart(struct net_device *dev)
  * 重新新包放回队列，然后重新调度发送。
  */
 requeue:
-		q->ops->requeue(skb, q);
-		netif_schedule(dev);
+        q->ops->requeue(skb, q);
+        netif_schedule(dev);
 		return 1;
 	}
 	return q->q.qlen;

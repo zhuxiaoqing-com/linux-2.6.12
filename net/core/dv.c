@@ -442,6 +442,7 @@ int divert_ioctl(unsigned int cmd, struct divert_cf __user *arg)
  * for diversion
  */
 
+// 把skb->dev->dev_addr 设备的地址 复制到eth地址上eth_hdr(skb)
 #define	ETH_DIVERT_FRAME(skb) \
 	memcpy(eth_hdr(skb), skb->dev->dev_addr, ETH_ALEN); \
 	skb->pkt_type=PACKET_HOST
@@ -456,14 +457,17 @@ void divert_frame(struct sk_buff *skb)
 	int				i, src, dst;
 	unsigned char			*skb_data_end = skb->data + skb->len;
 
+    // eth 地址一样
 	/* Packet is already aimed at us, return */
 	if (!memcmp(eth, skb->dev->dev_addr, ETH_ALEN))
 		return;
-	
+
+    // 对比协议类型看是否是ip协议
 	/* proto is not IP, do nothing */
 	if (eth->h_proto != htons(ETH_P_IP))
 		return;
-	
+
+    // 是否分流所有ip
 	/* Divert all IP frames ? */
 	if (divert->protos & DIVERT_PROTO_IP) {
 		ETH_DIVERT_FRAME(skb);
@@ -477,6 +481,7 @@ void divert_frame(struct sk_buff *skb)
 		return;
 	}
 
+    // ip协议上的协议类型
 	switch (iph->protocol) {
 	/* Divert all ICMP frames ? */
 	case IPPROTO_ICMP:

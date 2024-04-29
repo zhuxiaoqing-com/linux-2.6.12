@@ -589,7 +589,7 @@ struct sk_buff *pskb_copy(struct sk_buff *skb, int gfp_mask)
 	skb_reserve(n, skb->data - skb->head);
 	/* Set the tail pointer and length */
 	skb_put(n, skb_headlen(skb));
-	/* Copy the bytes */
+	/* Copy the bytes  拷贝数据 data数据头 长度*/
 	memcpy(n->data, skb->data, n->len);
 	n->csum	     = skb->csum;
 	n->ip_summed = skb->ip_summed;

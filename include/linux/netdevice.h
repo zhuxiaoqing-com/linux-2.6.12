@@ -1074,6 +1074,8 @@ static inline void netif_start_queue(struct net_device *dev)
 /**
  * 如果设备被禁止发送，就使能设备发送。同时调度设备开始发送。
  * 由于在设备队列被禁止期间，可能有地方尝试发送包，因此调度是有必要的。
+ * 调用 netif_wake_queue 就相当于调用 netif_start_queue 和 netif_schedule
+ *
  */
 static inline void netif_wake_queue(struct net_device *dev)
 {
@@ -1081,6 +1083,7 @@ static inline void netif_wake_queue(struct net_device *dev)
 	if (netpoll_trap())
 		return;
 #endif
+    //test_and_clear_bit会清理掉__LINK_STATE_XOFF(如果有设置)，然后返回旧值
 	if (test_and_clear_bit(__LINK_STATE_XOFF, &dev->state))
 		__netif_schedule(dev);
 }
@@ -1343,6 +1346,7 @@ static inline void __netif_rx_schedule(struct net_device *dev)
 		dev->quota += dev->weight;
 	else
 		dev->quota = dev->weight;
+        // 触发 NET_RX_SOFTIRQ 中断下半软中断 运行 net_rx_action
 	__raise_softirq_irqoff(NET_RX_SOFTIRQ);
 	local_irq_restore(flags);
 }

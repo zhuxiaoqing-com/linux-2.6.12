@@ -1244,15 +1244,27 @@ int __skb_linearize(struct sk_buff *skb, int gfp_mask)
 	u8 *data;
 	long offset;
 	struct skb_shared_info *ninfo;
+    /**
+     * data 实际数据的头部
+     * head 缓冲区的头部
+     * tail 实际数据的尾部
+     * data_len 分片中数据的长度
+     * end 缓冲区的尾部
+     */
+     // 实际数据的头部 - 缓冲区的头部 = 头部的数据大小
 	int headerlen = skb->data - skb->head;
+    // 实际数据的尾部+分片中数据的长度 - 缓冲区的尾部 = 加上缓冲区 还需要多少空间
+    //其实就是 实际数据的尾部- 缓冲区的尾部 +分片中数据的长度 = 加上缓冲区 还需要多少空间
 	int expand = (skb->tail + skb->data_len) - skb->end;
 
+    //skb是否被其他共享
 	if (skb_shared(skb))
 		BUG();
 
 	if (expand <= 0)
 		expand = 0;
 
+    // 缓冲区的尾部 - 缓冲区的头部 + expand
 	size = skb->end - skb->head + expand;
 	size = SKB_DATA_ALIGN(size);
 	data = kmalloc(size + sizeof(struct skb_shared_info), gfp_mask);
@@ -1466,6 +1478,7 @@ int dev_queue_xmit(struct sk_buff *skb)
 				rc = 0;
 				/**
 				 * 由虚拟设备发送。
+				 * 调用 loopback_xmit
 				 */
 				if (!dev->hard_start_xmit(skb, dev)) {
 					HARD_TX_UNLOCK(dev);
@@ -1666,7 +1679,7 @@ enqueue:
 			 * dev_hold(skb->dev)调用增加设备的引用计数，因此设备不能被删除，直到缓冲被处理。递减计数由dev_put完成，这发生在net_rx_action
 			 */
 			dev_hold(skb->dev);
-			__skb_queue_tail(&queue->input_pkt_queue, skb);
+			__skb_queue_tail(&queue->input_pkt_queue, skb); // 把处理好的包放入 pkt_queue
 #ifndef OFFLINE_SAMPLE
 			/**
 			 * Avg_blog和cng_level在get_sample_status中更新
@@ -1755,6 +1768,7 @@ static void net_tx_action(struct softirq_action *h)
 	struct softnet_data *sd = &__get_cpu_var(softnet_data);
 
 	/**
+	 * completion_queue是已经成功发送，因而可以释放的缓冲区。
 	 * 释放缓冲区。这些缓冲区由驱动通过调用dev_kfree_skb_irq添加到completion_queue链表。
 	 */
 	if (sd->completion_queue) {
@@ -1787,6 +1801,7 @@ static void net_tx_action(struct softirq_action *h)
 
 	/**
 	 * 发送帧，它与第一部分类似：也使用一个局部变量。
+	 * output_queue是需要发包的设备列表。
 	 */
 	if (sd->output_queue) {
 		struct net_device *head;
@@ -1801,6 +1816,8 @@ static void net_tx_action(struct softirq_action *h)
 		 */
 		while (head) {
 			struct net_device *dev = head;
+            // 被流量管理的内核软中断使用
+            // 每个CPU上都有一个待发送的出设备队列，通过此指针，将出设备链接在一起。
 			head = head->next_sched;
 
 			smp_mb__before_clear_bit();
@@ -1840,6 +1857,7 @@ static __inline__ int handle_bridge(struct sk_buff **pskb,
 
 	/**
 	 * 发往本地的包，或者接收设备不是网桥设备，则退出。
+	 * br_port 设备被配置成网桥接口时所需要的附加信息。 不是网桥
 	 */
 	if ((*pskb)->pkt_type == PACKET_LOOPBACK ||
 	    (port = rcu_dereference((*pskb)->dev->br_port)) == NULL)
@@ -1959,6 +1977,11 @@ int netif_receive_skb(struct sk_buff *skb)
 	/**
 	 * ptype_all中的协议处理所有协议类型，一般是嗅探器这类协议。
 	 * 这里将包交给它们处理。
+	 * 嗅探 sniff。嗅探器可以获取网络上流经的数据包。用集线器hub组建的网络是基于共享的原理的，局域网内所有的计算机都接收相同的数据包，
+	 * 而网卡构造了硬件的“过滤器“通过识别MAC地址过滤掉和自己无关的信息，嗅探程序只需关闭这个过滤器，
+	 * 将网卡设置为“混杂模式“就可以进行嗅探。用交换机switch组建的网络是基于“交换“原理的，交换机不是把数据包发到所有的端口上，
+	 * 而是发到目的网卡所在的端口，这样嗅探起来会麻烦一些，
+	 * 嗅探程序一般利用“ARP欺骗“的方法，通过改变MAC地址等手段，欺骗交换机将数据包发给自己，嗅探分析完毕再转发出去。
 	 */
 	list_for_each_entry_rcu(ptype, &ptype_all, list) {
 		if (!ptype->dev || ptype->dev == skb->dev) {
@@ -2142,6 +2165,7 @@ static void net_rx_action(struct softirq_action *h)
 
 		/**
 		 * 如果当前设备还没有用完它的全部配额，它给予设备一个机会，通过poll函数从队列中取出缓冲区
+		 * 或者 时间超过 1个 hz
 		 */
 		if (budget <= 0 || jiffies - start_time > 1)
 			goto softnet_break;
@@ -2157,7 +2181,7 @@ static void net_rx_action(struct softirq_action *h)
 
 		/**
 		 * 如果dev_poll因为设备配置不足以取出所有入队列中的所有缓冲而返回（这种情况下，它返回非0值），设备被移到poll_list的末尾
-		 * 它在net_dev_init中被默认的初始化为process_backlog，因为这些设备不使用NAPI。
+		 * 它在net_dev_init中被默认的初始化为 process_backlog，因为这些设备不使用NAPI。
 		 */
 		if (dev->quota <= 0 || dev->poll(dev, &budget)) {
 			local_irq_disable();

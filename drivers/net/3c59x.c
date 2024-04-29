@@ -2301,6 +2301,7 @@ static irqreturn_t
 vortex_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 {
 	struct net_device *dev = dev_id;
+    // 获取网卡私有数据结构
 	struct vortex_private *vp = netdev_priv(dev);
 	long ioaddr;
 	int status;
@@ -2322,6 +2323,7 @@ vortex_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 	/**
 	 * 在执行vortex_rx的时候，设备中断被禁止。
 	 * 无论如何，驱动可以读取硬件寄存器，如果发现在这期间，发生了一个新的中断，那么IntLatch标志为true。
+	 * 没有中断 共享IRQ会有这种情况
 	 */
 	if ((status & IntLatch) == 0)
 		goto handler_exit;		/* No interrupt: shared IRQs cause this */
@@ -2357,6 +2359,11 @@ vortex_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 		/**
 		 * 由于设备内存不足，驱动曾经关闭了设备上的发送队列。并设置:在内存超过一个帧大小时，向CPU发送一个中断。
 		 * 现在，设备内存已经可用了，调用netif_wake_queue，重新打开发送队列。
+		 *
+		 * status变量的那些位代表的是适配卡产生中断事件的原因.
+		 * TxAvailable位指出空间足够,因此，唤醒设备是安全的
+		 * (也就是唤醒队列，而且是由netif_wake_queue来做)
+		 * 如 EL2_CMD之类的值只是从ioaddr起算的偏移量，设备驱动程序借此在正确位置读写网卡
 		 */
 		if (status & TxAvailable) {
 			if (vortex_debug > 5)
@@ -2422,6 +2429,8 @@ vortex_interrupt(int irq, void *dev_id, struct pt_regs *regs)
 		}
 		/* Acknowledge the IRQ. */
 		outw(AckIntr | IntReq | IntLatch, ioaddr + EL3_CMD);
+        // 这里一直循环接收 直到寄存器说有个中断事件处于未决中(还没被处理过)(IntLatch)，而且是起因于接收一个帧(RxComplete)
+        // 也就是说，只有多次出现的RxComplete中断事件能以一次处理。其他类型的中断事件比较少见,就要等待。
 	} while ((status = inw(ioaddr + EL3_STATUS)) & (IntLatch | RxComplete));
 
 	if (vortex_debug > 4)
