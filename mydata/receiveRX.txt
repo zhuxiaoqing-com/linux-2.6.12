@@ -1,0 +1,39 @@
+非NAPI(New API)驱动
+vortex_interrupt 网卡中断
+进行检测循环检测 判断status & RxComplete 最多循环work_done(32)次
+调用vortex_rx(进行接受数据) 这里分配创建sk_buff;
+调用netif_rx 将sk_buff 加入cpu的 softnet_data 数据结构中 队列长度不够的时候直接丢弃包
+    将sk_buff 放入 softnet_data.input_pkt_queue 队列中;
+     并且调用 netif_rx_schedule
+netif_rx_schedule 调用__netif_rx_schedule
+__netif_rx_schedule     将 dev设备加入 softnet_data.poll_list 队列中，
+    并且触发软中断 __raise_softirq_irqoff(NET_RX_SOFTIRQ); 触发 NET_RX_SOFTIRQ 中断下半软中断 运行 net_rx_action
+
+
+
+ 接收帧的软中断处理函数。
+ * 有两个地方的帧等待net_rx_action处理：
+ *		共享的特定CPU的队列：非NAPI设备的中断处理将调用netif_rx，将帧放到softnet_data->input_pkt_queue。
+ *		设备内存：被NAPI使用的设备poll方法直接从设备（或者驱动的接收缓冲区）中提取帧。
+net_rx_action 网络包发送软中断。
+    net_rx_action 可以用前面的非NPI驱动调用; 也可以由NAPI驱动直接调用;
+
+net_rx_action 死循环遍历 queue->poll_list找到需要接收sk_buff的设备;
+死循环限制 时间超过1个linux时间滴答  或者设备配额已经用完(由 netdev_max_backlog 指定默认300)
+死循环遍历里 取出queue->qoll_list里的第一个设备,调用其设备的poll函数(它在net_dev_init中被默认的初始化为 process_backlog);
+如果设备因为自身配额不足不能接收所有sk_buff 则将其移动到 queue->qoll_list的尾部;
+
+在NAPI架构下，一些旧设备驱动不支持NAPI，仍然将入包放到每CPU多设备共享输入队列中。
+process_backlog函数作为默认的poll函数，处理共享输入队列中的包。
+process_backlog process_backlog函数作为默认的poll函数，处理共享输入队列中的包。
+调用 netif_receive_skb
+
+netif_receive_skb  处理帧的主函数，不论是NAPI还是非NAPI，都会调用此函数将包传递给上层协议栈处理。
+    这里还调用了网络嗅探器(tcpdump ethereal等工具)
+    调用 ptype_base 将包分发给L3层协议处理
+
+
+
+
+
+

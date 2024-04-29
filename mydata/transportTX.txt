@@ -1,0 +1,39 @@
+/**
+ * 发送报文的主函数。dev_queue_xmit能够通过两个路径，导致驱动发送函数hard_start_xmit的执行：
+ *		与流量控制的接口（QoS层）：这是通过qdisc_run函数完成的。
+ *		直接调用hard_start_xmit：当设备不使用流量控制机制时。
+ */
+dev_queue_xmit
+    判断设备有没有 进入队列函数
+    	if (q->enqueue) 有的话 就将sk_buff调用 enqueue加入 Qdisc队列;并且调用qdisc_run进行检测是否能调用设备发送sk_buff;
+    	if (dev->flags & IFF_UP) 设备没有队列，可能是环回设备这样的设备。 直接发送它们。 dev->hard_start_xmit(skb, dev) 由虚拟设备发送。调用 loopback_xmit
+    	    loopback_xmit会直接调用netif_rx 进行接受包;
+
+qdisc_run 调用 qdisc_restart 从 Qdisc队列中取出sk_buff 检测设备是否能发送;
+    如果能发送就调用 dev->hard_start_xmit(skb, dev); 调用hard_start_xmit在网卡上实际的发送包。
+     如果不能发送将其取出的skb从新放入队列中; 并且调用 netif_schedule() 等待重新调度
+     这里还调用了dev_queue_xmit_nit 网络嗅探器(tcpdump ethereal等工具)
+
+netif_schedule 调用 __netif_schedule
+__netif_schedule  调度设备发包
+    将其dev加入 softnet_data.output_queue队列,并且	raise_softirq_irqoff(NET_TX_SOFTIRQ); 调度执行NET_TX_SOFTIRQ软中断
+
+还有网卡中断也会调用  netif_schedule
+    vortex_interrupt
+        由于设备内存不足，驱动曾经关闭了设备上的发送队列。并设置:在内存超过一个帧大小时，向CPU发送一个中断。 现在，设备内存已经可用了，调用netif_wake_queue，重新打开发送队列。
+        发现 status & TxAvailable 网卡可以重新打开队列调用 netif_wake_queue,netif_wake_queue再调用netif_schedule;
+
+         DMA发送完成,通知驱动可以安全的释放sk_buff.		if (status & DMADone)
+          调用dev_kfree_skb_irq 在中断上下文，释放sk_buff的函数。 它简单的将缓冲区加入completion_queue队列，然后在软中断中释放。这样可以加快中断的处理。
+          并且也触发raise_softirq_irqoff(NET_TX_SOFTIRQ);
+
+
+
+
+net_tx_action 网络包发送软中断。它被设备驱动触发由 raise_softirq_irqoff(NET_TX_SOFTIRQ); 触发调用
+ net_tx_action主要干两件事
+    1.释放 softnet_data.completion_queue 里面需要释放的sk_buff;
+    2.从 output_queue 里面获取需要发包的dev。 重新调用qdisc_run进行检测是否能发包; 如果获取不到锁的话就继续调用 netif_schedule 进行下一次调度
+
+
+

@@ -1,0 +1,16 @@
+do_softirq 进行检测是否有可以执行的软中断;
+do_softirq 会在这些地方调用
+    do_IRQ 每当内核收到IRQ通知说以你关键中断发生时候会调用
+    从中断和异常事件 包括系统调用返回;
+    schedule
+
+
+__do_softirq 处理 MAX_SOFTIRQ_RESTART(默认10)个软中断
+最多处理MAX_SOFTIRQ_RESTART次（而不是MAX_SOFTIRQ_RESTART个）软中断，超过的软中断留到内核线程处理。当然，内核线程的优先级不一定高，至少可能比我们的一些实时线程低。
+
+先获取 当前已经触发的软中断的枚举 local_softirq_pending;
+    获取以标识需要执行软中断的枚举; 进行执行; 执行32次以后 还有挂起的软中断，说明我们已经检查很多次了，都还有软中断，
+                                   	 * 那么对不起，内核罢工了，让ksoftirqd内核线程来接手吧。
+                                   	 * 用户态线程还等待着运行呢。
+      调用wakeup_softirqd 唤醒  ksoftirqd内核线程进行处理软中断;
+
