@@ -193,8 +193,12 @@ unsigned short eth_type_trans(struct sk_buff *skb, struct net_device *dev)
 	else if(1 /*dev->flags&IFF_PROMISC*/)
 	{
 		/**
+		 * 当设备设置混杂模式时候就会设置
 		 * 帧没有发送给当前接收网卡。无论如何，帧不会被立即丢弃，而是被传递给更高一层。
 		 * 可能有嗅探器或者其他爱管闲事的协议需要看一看帧。
+		 * 如果返回值 < 0，则表示 str1 小于 str2。
+            如果返回值 > 0，则表示 str2 小于 str1。
+            如果返回值 = 0，则表示 str1 等于 str2
 		 */
 		if(memcmp(eth->h_dest,dev->dev_addr, ETH_ALEN))
 			skb->pkt_type=PACKET_OTHERHOST;

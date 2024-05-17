@@ -77,12 +77,17 @@ ip_nat_fn(unsigned int hooknum,
 
 	/* If we had a hardware checksum before, it's now invalid */
 	if ((*pskb)->ip_summed == CHECKSUM_HW)
+        /**
+ * 这个函数有两个不同的行为。依赖于传递参数的是一个入包还是一个出包。
+ * 对入包来说，它会使硬件校验和失效。
+ * 对出包来说，它计算它的L4校验和。
+ */
 		if (skb_checksum_help(*pskb, (out == NULL)))
 			return NF_DROP;
 
 	ct = ip_conntrack_get(*pskb, &ctinfo);
 	/* Can't track?  It's not due to stress, or conntrack would
-	   have dropped it.  Hence it's the user's responsibilty to
+	   have dropped it.  Hence it's the user's responsibilty to22222
 	   packet filter it out, or implement conntrack/NAT for that
 	   protocol. 8) --RR */
 	if (!ct) {
