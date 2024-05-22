@@ -324,19 +324,20 @@ static void ip_frag_destroy(struct ipq *qp, int *work)
 	struct sk_buff *fp;
 
 	BUG_TRAP(qp->last_in&COMPLETE);
+    // int del_timer(struct timer_list *timer)
 	BUG_TRAP(del_timer(&qp->timer) == 0);
 
-	/* Release all fragment data. */
+	/* Release all fragment data. *///此ipq接收到的所有分片
 	fp = qp->fragments;
 	while (fp) {
 		struct sk_buff *xp = fp->next;
 
-		frag_kfree_skb(fp, work);
+		frag_kfree_skb(fp, work);//释放skb，从work中减去此skb的大小
 		fp = xp;
 	}
 
 	/* Finally, release the queue descriptor itself. */
-	frag_free_queue(qp, work);
+	frag_free_queue(qp, work);//释放ipq结构
 }
 
 /**
@@ -345,8 +346,8 @@ static void ip_frag_destroy(struct ipq *qp, int *work)
  */
 static __inline__ void ipq_put(struct ipq *ipq, int *work)
 {
-	if (atomic_dec_and_test(&ipq->refcnt))
-		ip_frag_destroy(ipq, work);
+	if (atomic_dec_and_test(&ipq->refcnt))//递减在ip_evictor中对ipq的引用
+		ip_frag_destroy(ipq, work);//释放关联到此ipq的skb
 }
 
 /* Kill ipq entry. It is not destroyed immediately,
@@ -360,13 +361,13 @@ static void ipq_kill(struct ipq *ipq)
 	/**
 	 * 此函数会在ip_expire调用，此时不会停止任何定时器，但是在其他情况下可能会停掉一个定时器。
 	 */
-	if (del_timer(&ipq->timer))
+	if (del_timer(&ipq->timer)) //删除ipq的定时器
 		atomic_dec(&ipq->refcnt);/* 在启动定时器时，为ipq增加了定时器，这种情况下，将它减回来。 */
 
-	if (!(ipq->last_in & COMPLETE)) {
-		ipq_unlink(ipq);
-		atomic_dec(&ipq->refcnt);
-		ipq->last_in |= COMPLETE;
+	if (!(ipq->last_in & COMPLETE)) { //ipq没有接收完全
+		ipq_unlink(ipq); //将ipq从ipq hash表bucket的链表上摘下来
+		atomic_dec(&ipq->refcnt); //递减ipq hash表bucket对其持有的引用计数
+		ipq->last_in |= COMPLETE;//标记ipq接收完全，防止其被更新
 	}
 }
 
@@ -388,17 +389,17 @@ static void ip_evictor(void)
 
 	while (work > 0) {
 		read_lock(&ipfrag_lock);
-		if (list_empty(&ipq_lru_list)) {
+		if (list_empty(&ipq_lru_list)) { //最近最久没有没有被使用的链表，链表头的ipq最久没有被使用
 			read_unlock(&ipfrag_lock);
 			return;
 		}
 		tmp = ipq_lru_list.next;
 		qp = list_entry(tmp, struct ipq, lru_list);
-		atomic_inc(&qp->refcnt);
+		atomic_inc(&qp->refcnt); //增加ipq的引用计数，防止其突然消失
 		read_unlock(&ipfrag_lock);
 
 		spin_lock(&qp->lock);
-		if (!(qp->last_in&COMPLETE))
+		if (!(qp->last_in&COMPLETE)) //ipq没有接收完全
 			ipq_kill(qp);
 		spin_unlock(&qp->lock);
 
@@ -633,8 +634,8 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
  	offset = ntohs(skb->nh.iph->frag_off);
 	flags = offset & ~IP_OFFSET;
 	offset &= IP_OFFSET;
-	offset <<= 3;		/* offset is in 8-byte chunks */
- 	ihl = skb->nh.iph->ihl * 4;
+	offset <<= 3;		/* offset is in 8-byte chunks */ // 默认是8字节一位 将其<<3
+ 	ihl = skb->nh.iph->ihl * 4;// 报头长度
 
 	/* Determine the position of this fragment. */
 	/**
@@ -664,9 +665,11 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 	} else {
 		/**
 		 * 不是最后一个包，将包截断到8字节对齐。这本身是不正常的。
+		 * 因为不是最后一个包都是有填充参数的 都会将其填充都按8字节对齐的;
+		 * 所以 end&7应该是= 0的
 		 */
 		if (end&7) {
-			end &= ~7;
+			end &= ~7;// 将其8字节以内的全部归零
 			if (skb->ip_summed != CHECKSUM_UNNECESSARY)/* 这种情况下必须使校验和失效。 */
 				skb->ip_summed = CHECKSUM_NONE;
 		}
@@ -682,6 +685,8 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 	}
 	/**
 	 * 有效负载一定不能为空，因为IP协议规定IP报头不能被分段。
+	 * end = offset + skb->len - ihl;
+	 * 如果end==offset 说明该ip只有报头没有负载
 	 */
 	if (end == offset)
 		goto err;
@@ -721,6 +726,9 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 		/**
 		 * 求出重叠部分的尺寸，然后从新片段头部删除该尺寸大小的区块。
 		 * 注意，下列程序中，重叠的存在是由i标志的
+		 * prev->offset+prev 如果没有发生重叠的话 应该小于<=offset;
+		 * 比如prev(0,1000). curr(1000) 没有重叠
+		 * 比如prev(0,1000). curr(900) 发生重叠
 		 */
 		int i = (FRAG_CB(prev)->offset + prev->len) - offset;
 
@@ -728,7 +736,7 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 		 * 确实存在重叠。
 		 */
 		if (i > 0) {
-			offset += i;
+			offset += i;// 将新接受的偏移量移动到没有重叠处
 			/**
 			 * 如果把偏移量往前移意味着片段的起始点比结束点还高，就表示新片段已完全包含在先前已收到的那些片段中，所以，此函数只要返回即可。
 			 */
@@ -858,25 +866,32 @@ static struct sk_buff *ip_frag_reasm(struct ipq *qp, struct net_device *dev)
 	if(len > 65535)
 		goto out_oversize;
 
-	/* Head of list must not be cloned. */
+	/* Head of list must not be cloned. */     //头节点必须没有被克隆过
 	if (skb_cloned(head) && pskb_expand_head(head, 0, 0, GFP_ATOMIC))
 		goto out_nomem;
 
-	/* If the first fragment is fragmented itself, we split
-	 * it to two chunks: the first with data and paged part
-	 * and the second, holding only fragments. */
+    //碎片中第一个节点如果是分片的，需要特殊处理，这里的”分片”并不是指IP包的碎片，而是指skb存储结构离散分布，并不在一个连续的内存空间内
+    /* If the first fragment is fragmented itself, we split
+     * it to two chunks: the first with data and paged part
+     * and the second, holding only fragments. */
 	if (skb_shinfo(head)->frag_list) {
 		struct sk_buff *clone;
 		int i, plen = 0;
-
+        //如果头节点是分片的，那么需要重新申请一个skb,并且把这个新的skb放到
+        // 第一个skb end指针之后skb_shared_info结构的frag_list链表上
+        //其实就是让head没有frag_list 将head->frag_list 放入到一个新的clone的数据结构上去
 		if ((clone = alloc_skb(0, GFP_ATOMIC)) == NULL)
 			goto out_nomem;
 		clone->next = head->next;
 		head->next = clone;
+        //把head原来的分片放在新申请的skb的frag_list里面
 		skb_shinfo(clone)->frag_list = skb_shinfo(head)->frag_list;
 		skb_shinfo(head)->frag_list = NULL;
+        //计算head中总的分片长度
 		for (i=0; i<skb_shinfo(head)->nr_frags; i++)
 			plen += skb_shinfo(head)->frags[i].size;
+        //实际上最后生成了一个自身数据为0.不包含任何数据，但是
+        //这个新的的frag_list中却包含了所有的分片
 		clone->len = clone->data_len = head->data_len - plen;
 		head->data_len -= clone->len;
 		head->len -= clone->len;
@@ -884,11 +899,14 @@ static struct sk_buff *ip_frag_reasm(struct ipq *qp, struct net_device *dev)
 		clone->ip_summed = head->ip_summed;
 		atomic_add(clone->truesize, &ip_frag_mem);
 	}
-
+    //把head以后所有的碎片都当作是head frag_list里面的分片来处理
 	skb_shinfo(head)->frag_list = head->next;
 	skb_push(head, head->data - head->nh.raw);
-	atomic_sub(head->truesize, &ip_frag_mem);
+	atomic_sub(head->truesize, &ip_frag_mem);//去除head的长度
 
+    //协议栈的处理会通过skb_linearize()函数将head报文的frag_list链表里面的数据包
+    //都合并成一个报文，所以将链表里面所有skb的len和data_len,以及true_size都
+    //和head中相应的值相加，最后得到了合并后数据包的长度
 	for (fp=head->next; fp; fp = fp->next) {
 		head->data_len += fp->len;
 		head->len += fp->len;

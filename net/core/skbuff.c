@@ -859,33 +859,45 @@ int ___pskb_trim(struct sk_buff *skb, unsigned int len, int realloc)
  *
  * It is pretty complicated. Luckily, it is called only in exceptional cases.
  */
+//调用流程pskb_may_pull->__pskb_pull_tail
+//delta为需要从frags或者frag_list向前移动的数据量
+// 其实就是将skb里面的数据量只留这些字节delta 多余的数据直接丢掉
 unsigned char *__pskb_pull_tail(struct sk_buff *skb, int delta)
 {
 	/* If skb has not enough free space at tail, get new one
 	 * plus 128 bytes for future expansions. If we have enough
 	 * room at tail, reallocate without expansion only if skb is cloned.
 	 */
+    //eat为去除当前skb可用内存，还需要多少内存
 	int i, k, eat = (skb->tail + delta) - skb->end;
 
+    // //判断当前skb是否被克隆
 	if (eat > 0 || skb_cloned(skb)) {
+        //对sk_buff重新分配头
 		if (pskb_expand_head(skb, 0, eat > 0 ? eat + 128 : 0,
 				     GFP_ATOMIC))
 			return NULL;
 	}
 
+    //从skb的offset(skb->tail)，拷贝delta个字节到skb->tail之后
 	if (skb_copy_bits(skb, skb_headlen(skb), skb->tail, delta))
 		BUG();
 
 	/* Optimization: no fragments, no reasons to preestimate
 	 * size of pulled pages. Superb.
 	 */
+    //没有分段
 	if (!skb_shinfo(skb)->frag_list)
 		goto pull_pages;
 
 	/* Estimate size of pulled pages. */
+    //由于数据已经拷贝到了skb->data中，因此需要释放frags,frag_list中被拷贝过的数据
+    //计算从frags数组中拷贝的数据量
 	eat = delta;
 	for (i = 0; i < skb_shinfo(skb)->nr_frags; i++) {
+        //寻找到满足eat这么多数据量的最后一个page
 		if (skb_shinfo(skb)->frags[i].size >= eat)
+            //在frags数组中的数据量可以满足delta时，则只释放frags即可
 			goto pull_pages;
 		eat -= skb_shinfo(skb)->frags[i].size;
 	}
@@ -897,50 +909,62 @@ unsigned char *__pskb_pull_tail(struct sk_buff *skb, int delta)
 	 * further bloating skb head and crucify ourselves here instead.
 	 * Pure masohism, indeed. 8)8)
 	 */
+    //eat仍不为0，说明从frag_list中进行了拷贝，释放frag_list
 	if (eat) {
 		struct sk_buff *list = skb_shinfo(skb)->frag_list;
 		struct sk_buff *clone = NULL;
 		struct sk_buff *insp = NULL;
 
 		do {
+            //list为null，说明数据量不够
 			if (!list)
 				BUG();
-
+            //当前skb的长度小于需要的长度
 			if (list->len <= eat) {
 				/* Eaten as whole. */
+                //找到下一个skb
 				eat -= list->len;
+                //list指向下一个需要的skb
 				list = list->next;
+                //insp指向当前的skb
 				insp = list;
 			} else {
 				/* Eaten partially. */
-
-				if (skb_shared(list)) {
+                //此时insp指向前一个skb
+                //说明当前skb可以满足需要的数据量
+				if (skb_shared(list)) {//但是当前skb被共享
 					/* Sucks! We need to fork list. :-( */
-					clone = skb_clone(list, GFP_ATOMIC);
+					clone = skb_clone(list, GFP_ATOMIC);//对最后那个拷贝不完全的skb，进行克隆
 					if (!clone)
 						return NULL;
+                    //list指向当前被克隆的的skb
+                    //insp指向下一个skb
 					insp = list->next;
 					list = clone;
 				} else {
 					/* This may be pulled without
 					 * problems. */
+                    //list与insp指向当前的skb
 					insp = list;
 				}
+                //修改最后一个skb，移动指针，删除掉被拷贝的数据
 				if (!pskb_pull(list, eat)) {
 					if (clone)
-						kfree_skb(clone);
+						kfree_skb(clone);//递减clone的引用计数
 					return NULL;
 				}
 				break;
 			}
 		} while (eat);
-
+//list指向frag_list头
+        //直到list遍历到数据量足够的最后一个skb
 		/* Free pulled out fragments. */
 		while ((list = skb_shinfo(skb)->frag_list) != insp) {
 			skb_shinfo(skb)->frag_list = list->next;
 			kfree_skb(list);
 		}
 		/* And insert new clone at head. */
+        //说明最后一个skb只被拷贝了一部分，将此skb挂到frag_list头
 		if (clone) {
 			clone->next = list;
 			skb_shinfo(skb)->frag_list = clone;

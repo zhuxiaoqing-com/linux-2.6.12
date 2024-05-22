@@ -13,12 +13,16 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="3b4c4f55-f799-4246-956e-390a987f0981" name="Default Changelist" comment="aq">
-      <change afterPath="$PROJECT_DIR$/mydata/链路层接受和发送原理.jpg" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/mydata/L3receiveRX" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/encodings.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/encodings.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/mydata/receiveRX.txt" beforeDir="false" afterPath="$PROJECT_DIR$/mydata/L2receiveRX.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/mydata/transportTX.txt" beforeDir="false" afterPath="$PROJECT_DIR$/mydata/L2transportTX.txt" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/net/ethernet/eth.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ethernet/eth.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/net/ipv4/netfilter/ip_nat_standalone.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/netfilter/ip_nat_standalone.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/include/linux/skbuff.h" beforeDir="false" afterPath="$PROJECT_DIR$/include/linux/skbuff.h" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/net/core/dev.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/core/dev.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/net/core/skbuff.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/core/skbuff.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/net/ipv4/ip_forward.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/ip_forward.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/net/ipv4/ip_fragment.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/ip_fragment.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/net/ipv4/ip_input.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/ip_input.c" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/net/ipv4/ip_options.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/ip_options.c" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -163,7 +167,9 @@
       <workItem from="1714392854196" duration="10543000" />
       <workItem from="1715678083510" duration="610000" />
       <workItem from="1715780018412" duration="2543000" />
-      <workItem from="1715955802769" duration="1712000" />
+      <workItem from="1715955802769" duration="12378000" />
+      <workItem from="1716188072606" duration="9410000" />
+      <workItem from="1716283470820" duration="5287000" />
     </task>
     <task id="LOCAL-00001" summary="aq">
       <created>1714395262902</created>
@@ -209,17 +215,6 @@
   <component name="VcsManagerConfiguration">
     <MESSAGE value="aq" />
     <option name="LAST_COMMIT_MESSAGE" value="aq" />
-  </component>
-  <component name="XDebuggerManager">
-    <breakpoint-manager>
-      <breakpoints>
-        <line-breakpoint enabled="true" type="com.jetbrains.cidr.execution.debugger.OCBreakpointType">
-          <url>file://$PROJECT_DIR$/include/linux/skbuff.h</url>
-          <line>153</line>
-          <option name="timeStamp" value="1" />
-        </line-breakpoint>
-      </breakpoints>
-    </breakpoint-manager>
   </component>
   <component name="XSLT-Support.FileAssociations.UIState">
     <expand />

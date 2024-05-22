@@ -3,6 +3,7 @@
   <component name="Encoding">
     <file url="file://$PROJECT_DIR$/drivers/net/3c59x.c" charset="GBK" />
     <file url="file://$PROJECT_DIR$/net/ipv4/ip_input.c" charset="GBK" />
+    <file url="file://$PROJECT_DIR$/net/ipv4/ip_options.c" charset="GBK" />
     <file url="PROJECT" charset="UTF-8" />
   </component>
 </project>

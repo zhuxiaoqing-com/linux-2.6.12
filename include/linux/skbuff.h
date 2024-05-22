@@ -1029,12 +1029,26 @@ static inline unsigned char *pskb_pull(struct sk_buff *skb, unsigned int len)
 	return unlikely(len > skb->len) ? NULL : __pskb_pull(skb, len);
 }
 
+/**
+//保证skb->data 到 skb->tail之间有len长度的数据
+
+ 确保skb->data所指的区域包含的数据区快至少和IP报头一样大，因为每个IP封包必须包含一个完整的IP报头;
+if(likely(value)) == if(value)，if(unlikely(value)) == if(value)
+
+ len<=skb.headlen -> return 1
+ len> skb->len -> return 0
+ len<=skb->len -> 将skb多于len的数据剔除丢弃
+ */
 static inline int pskb_may_pull(struct sk_buff *skb, unsigned int len)
 {
-	if (likely(len <= skb_headlen(skb)))
+    // skb_headlen: skb->len - skb->data_len
+    //skb->data 到 skb->tail之间的数据足够len长度
+	if (likely(len <= skb_headlen(skb))) // len没有报头大
 		return 1;
-	if (unlikely(len > skb->len))
+    //len长度超过skb总长度
+	if (unlikely(len > skb->len)) //len 比skb报头+data大
 		return 0;
+    //移动后边的数据到skb->data中 len<=skb->len的时候将skb里的数据量只预留这些数据
 	return __pskb_pull_tail(skb, len-skb_headlen(skb)) != NULL;
 }
 

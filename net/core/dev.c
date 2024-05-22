@@ -1238,6 +1238,8 @@ extern void skb_release_data(struct sk_buff *);
  * 将分片组合成一个单一的缓冲区
  * 组合分片涉及到数据拷贝，它将严重影响系统性能。
  */
+//分配新的skb->data，将旧的skb->data、skb_shinfo(skb)->frags、skb_shinfo(skb)->frag_list中的内容拷贝到新skb->data的连续内存空间中，释放frags或frag_list
+//其中frags用于支持分散聚集IO，frags_list用于支持数据分片
 int __skb_linearize(struct sk_buff *skb, int gfp_mask)
 {
 	unsigned int size;
@@ -1260,13 +1262,16 @@ int __skb_linearize(struct sk_buff *skb, int gfp_mask)
     //skb是否被其他共享
 	if (skb_shared(skb))
 		BUG();
-
+//还需要的内存大小
 	if (expand <= 0)
 		expand = 0;
 
+    //新申请的skb的大小
     // 缓冲区的尾部 - 缓冲区的头部 + expand
 	size = skb->end - skb->head + expand;
+    //将size对齐到SMP_CACHE_BYTES
 	size = SKB_DATA_ALIGN(size);
+    //分配物理上联系的内存
 	data = kmalloc(size + sizeof(struct skb_shared_info), gfp_mask);
 	if (!data)
 		return -ENOMEM;
@@ -1276,6 +1281,7 @@ int __skb_linearize(struct sk_buff *skb, int gfp_mask)
 		BUG();
 
 	/* Set up shinfo */
+    //初始化skb的skb_shared_info结构
 	ninfo = (struct skb_shared_info*)(data + size);
 	atomic_set(&ninfo->dataref, 1);
 	ninfo->tso_size = skb_shinfo(skb)->tso_size;
@@ -1286,12 +1292,12 @@ int __skb_linearize(struct sk_buff *skb, int gfp_mask)
 	/* Offset between the two in bytes */
 	offset = data - skb->head;
 
-	/* Free old data. */
+	/* Free old data. *///释放之前skb的data
 	skb_release_data(skb);
-
+//将skb指向新的data
 	skb->head = data;
 	skb->end  = data + size;
-
+//重新初始化新skb的各个报头指针
 	/* Set up new pointers */
 	skb->h.raw   += offset;
 	skb->nh.raw  += offset;

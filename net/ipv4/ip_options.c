@@ -285,6 +285,10 @@ int ip_options_compile(struct ip_options * opt, struct sk_buff * skb)
 		 * Ñ¡ÏîÆðÊ¼µØÖ·¡£¡£
 		 */
 		optptr = iph + sizeof(struct iphdr);
+        /**
+         * µ±±¾µØ½Úµã´«ÊäÒ»¸ö±¾µØ²úÉúµÄ°üÊ±£¬ÒÔ¼°µ±±¾µØ½Úµã»Ø¸´Ò»ÌõICMPÇëÇóÊ±¡£
+  				 * ¾ÍÕâÐ©Çé¿ö¶øÑÔ£¬is_dataÎªÕæ£¬¶ø_data»áÖ¸ÏòÒ»¸öÇøÓò£¬´ËÇøÓò°üº¬Òª¸½¼Óµ½IP±¨Í·µÄÑ¡Ïî¡£
+         */
 		opt->is_data = 0;
 	} else {
 		/**
@@ -303,7 +307,7 @@ int ip_options_compile(struct ip_options * opt, struct sk_buff * skb)
 	 */
 	for (l = opt->optlen; l > 0; ) {
 		switch (*optptr) {
-		      case IPOPT_END:
+		      case IPOPT_END: // Ñ¡Ïî½áÎ²
 			/**
 			 * ÔÚIPOPT_ENDÑ¡Ïîºó£¬²»ÄÜÔÙÓÐÆäËûÑ¡Ïî¡£Òò´Ë£¬Ò»µ©ÕÒµ½Ò»¸öÕâÑùµÄÑ¡Ïî£¬²»¹ÜÆäºóÊÇÊ²Ã´Ñ¡Ïî£¬¶¼±»¸²¸ÇÎªIPOPT_END¡£
 			 */
@@ -349,6 +353,13 @@ int ip_options_compile(struct ip_options * opt, struct sk_buff * skb)
 			}
 			/**
 			 * Í¬Ê±£¬pointer²»ÄÜ±È4Ð¡£¬ÒòÎªµÚÒ»¸ö3×Ö½ÚµÄÑ¡ÏîÒÑ¾­±»type¡¢length¡¢pionter×Ö¶ÎÊ¹ÓÃ¡£
+			 * optptr[0] ÀàÐÍ
+			 * optptr[1] ³¤¶È
+			 * optptr[2] Ö¸Õëoffset ´ú±íµÄÊÇÏÂÒ»¸ö´ý´¦ÀíµÄÑ¡Ïî
+			 * µ¥×Ö½ÚÑ¡ÏîÖ»ÓÐ1¸ö×Ö½ÚµÄÀàÐÍ×Ö¶Î£¬¶à×Ö½Ú×Ö¶Î°üº¬1¸ö×Ö½ÚµÄÀàÐÍ×Ö¶Î£¬1¸ö×Ö½ÚµÄ³¤¶È×Ö¶Î£¬
+			 * ÒÔ¼°Ö®ºóµÄÊý¾Ý×Ö¶Î£¨Êý¾Ý×Ö¶ÎµÄµÚÒ»¸ö×Ö½ÚÒ»°ãÊÇÊý¾ÝÆ«ÒÆ£¬ÈçÔÚÔ´Â·ÓÉÑ¡ÏîÖÐ´ú±íÏÂÒ»¸ö´ý´¦ÀíµÄ×Ö¶Î£©¡£
+			 *
+			 * ÕâÊÇ´ÓÑ¡Ïî¿ª¶ËÆðËãµÄÆ«ÒÆÁ¿£¬µ±ÑØÍ¾ÉÏµÄÖ÷»ú´¦Àí´ËÑ¡ÏîÊ±£¬±»ÓÃÓÚ²»Í¬µÄÓÃÍ¾.³õÖµÎª1¶ø²»ÊÇ0¡£ 1ÊÇÖ¸type×Ö¶ÎµÄÎ»ÖÃ
 			 */
 			if (optptr[2] < 4) {
 				pp_ptr = optptr + 2;
@@ -383,7 +394,7 @@ int ip_options_compile(struct ip_options * opt, struct sk_buff * skb)
 			 * opt->is_strictroute±»ÓÃÀ´¸æËßµ÷ÓÃÕß£ºÔ´Â·ÓÉÑ¡ÏîÊÇ·ñÊÇÒ»¸öÑÏ¸ñ¡¢¿íËÉÂ·ÓÉ¡£
 			 */
 			opt->is_strictroute = (optptr[0] == IPOPT_SSRR);
-			opt->srr = optptr - iph;
+			opt->srr = optptr - iph; //ÕâÀïÓ¦¸ÃÊÇÏà¶ÔÓÚipÍ·µÄÆ«ÒÆ
 			break;
 			/**
 			 * ¼ÇÂ¼Â·ÓÉÑ¡Ïî¡£
@@ -410,7 +421,7 @@ int ip_options_compile(struct ip_options * opt, struct sk_buff * skb)
 				pp_ptr = optptr + 2;
 				goto error;
 			}
-			/*å*
+			/*?*
 			 * µ±Ç°Ö¸ÕëÐ¡ÓÚIPÑ¡Ïî×Ü³¤£¬IP±¨Í·ÖÐ»¹ÓÐ¿Õ¼ä¼ÇÂ¼Â·ÓÉ¡£ 
 			 */
 			if (optptr[2] <= optlen) {

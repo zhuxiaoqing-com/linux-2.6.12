@@ -241,6 +241,7 @@ static inline int ip_local_deliver_finish(struct sk_buff *skb)
 		struct net_protocol *ipprot;
 
 	resubmit:
+        /* Õâ¸öhash¸ù±¾²»ÊÇ¹şÏ£Öµ£¬½ö½öÖ»ÊÇinet_protosÊı×éÖĞµÄÏÂ±í¶øÒÑ */
 		hash = protocol & (MAX_INET_PROTOS - 1);
 		/**
 		 * Ğ­Òé¶ÔÓ¦µÄµÚÒ»¸öÔ­Ê¼Ì×¿Ú
@@ -249,6 +250,7 @@ static inline int ip_local_deliver_finish(struct sk_buff *skb)
 
 		/* If there maybe a raw socket we must check - if not we
 		 * don't care less
+		 * raw socket£¬¼´Ô­Ê¼Ì×½Ó×Ö£¬¿ÉÒÔ½ÓÊÕ±¾»úÍø¿¨ÉÏµÄÊı¾İÖ¡»òÕßÊı¾İ°ü£¬¶ÔÓÚ¼àÌıÍøÂçµÄÁ÷Á¿ºÍ·ÖÎöÊÇºÜÓĞ×÷ÓÃµÄ£¬Ò»¹²¿ÉÒÔÓĞ4ÖÖ·½Ê½´´½¨ÕâÖÖsocket¡£
 		 */
 		if (raw_sk)/* ´æÔÚÔ­Ê¼Ì×¿Ú£¬µ÷ÓÃraw_v4_input´¦ÀíËüÃÇ¡£raw_v4_input»á¸´ÖÆÊı¾İ°ü¡£ */
 			raw_v4_input(skb, skb->nh.iph, hash);
@@ -261,6 +263,7 @@ static inline int ip_local_deliver_finish(struct sk_buff *skb)
 
 			/**
 			 * Èç¹û´ËL4²ã´¦Àíº¯ÊıĞèÒª¼ì²éIPSEC²¢ÇÒÃ»ÓĞÍ¨¹ı¼ì²é£¬¾ÍÊÍ·Å°ü²¢ÍË³ö¡£
+			 *  /* ÆôÓÃÁË°²È«²ßÂÔ£¬Ôò½»¸øIPSec */
 			 */
 			if (!ipprot->no_policy &&
 			    !xfrm4_policy_check(NULL, XFRM_POLICY_IN, skb)) {
@@ -270,6 +273,9 @@ static inline int ip_local_deliver_finish(struct sk_buff *skb)
 			/**
 			 * µ÷ÓÃL4²ã´¦Àíº¯Êı¡£
 			 */
+            /* µ÷ÓÃL4²ãĞ­Òé´¦Àíº¯Êı */
+            /* Í¨³£»áÊÇtcp_v4_rcv, udp_rcv, icmp_rcvºÍigmp_rcv */
+            /* Èç¹û×¢²áÁËÆäËûµÄL4²ãĞ­Òé´¦Àí£¬Ôò»á½øĞĞÏàÓ¦µÄµ÷ÓÃ¡£ */
 			ret = ipprot->handler(skb);
 			if (ret < 0) {/* ÕâÀïÓ¦¸ÃÊÇ´¦ÀíIPSEC */
 				protocol = -ret;
@@ -308,6 +314,9 @@ int ip_local_deliver(struct sk_buff *skb)
 	/**
 	 * ºÍ×ª·¢£¨ÖØ×é»ù±¾ÉÏ¿ÉÒÔºöÂÔ£©Ïà·´µÄÊÇ£¬±¾µØ´«µİ±ØĞë×öºÜ¶à¹¤×÷À´´¦ÀíÖØ×é¹¤×÷¡£
 	 * ÔÚMF±êÖ¾»òÕßOFFSET²»Îª0£¬¶¼±íÊ¾ÊÇÒ»¸ö·ÖÆ¬¡£
+	 * frag_off ·ÖÆ¬ÔÚÔ­Ê¼±¨ÎÄÖĞµÄÆ«ÒÆ
+	 *
+	 * frag_off & IP_MF|IP_OFFSETµÄÆ«ÒÆ
 	 */
 	if (skb->nh.iph->frag_off & htons(IP_MF|IP_OFFSET)) {
 		/**
@@ -327,7 +336,7 @@ int ip_local_deliver(struct sk_buff *skb)
 }
 
 /**
- * ip_recvµÄÖ÷Òª´¦Àíº¯Êı¡£´ËÊ±£¬°üÒÑ¾­Í¨¹ıÁË»ù±¾µÄ½¡¿µ¼ì²é£¬ÒÔ¼°·À»ğÇ½Éó²é¡£±¾º¯ÊıµÄÖ÷Òª¹¤×÷ÓĞå£º
+ * ip_recvµÄÖ÷Òª´¦Àíº¯Êı¡£´ËÊ±£¬°üÒÑ¾­Í¨¹ıÁË»ù±¾µÄ½¡¿µ¼ì²é£¬ÒÔ¼°·À»ğÇ½Éó²é¡£±¾º¯ÊıµÄÖ÷Òª¹¤×÷ÓĞå£?
  *		¾ö¶¨°üÊÇ·ñ±ØĞë±¾µØ´«µİ»òÕß×ª·¢¡£Èç¹ûĞèÒª×ª·¢£¬¾Í±ØĞëÕÒµ½³ö¿ÚÉè±¸ºÍÏÂÒ»¸öÌøµã¡£
  *		·ÖÎöºÍ´¦ÀíÒ»Ğ©IPÑ¡Ïî¡£È»¶ø£¬¹Ø°­ËùÓĞIPÑ¡Ïî¶¼ÔÚ´Ë´¦Àí¡£
  */
@@ -398,7 +407,8 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 		/**
 		 * ip_option_compileÓÃÓÚ½â¶Á±¨Í·ÖĞËùĞ¯´øµÄIPÑ¡Ïî¡£
 		 * IP²ãÓÃcb×Ö¶Î´æ´¢IP±¨Í·Ñ¡Ïî·ÖÎö½á¹ûÒÔ¼°ÆäËûÒ»Ğ©Êı¾İ£¨Èç·Ö¶ÎÏà¹ØµÄĞÅÏ¢£©¡£
-		 * ´Ë½á¹û´¢´æÔÚÒ»¸östruct inet_skb_parmÀàĞÍµÄÊı¾İ½á¹¹£¨¶¨ÒåÔÚinclude/net/ip.hÖĞ£©£¬¶øÇÒ¿ÉÒÔÓÉºêIPCB´æÈ¡¡£
+		 * ´Ë½á¹û´¢´æÔÚÒ»¸östruct inet_skb_parm ÀàĞÍµÄÊı¾İ½á¹¹£¨¶¨ÒåÔÚinclude/net/ip.hÖĞ£©£¬¶øÇÒ¿ÉÒÔÓÉºêIPCB´æÈ¡¡£
+            ½øĞĞipÑ¡Ïî½âÎö²¢Ğ£ÑéÑ¡ÏîÊÇ·ñºÏ·¨;È»ºó½«ÆäIpÑ¡Ïî½âÎöµ½ &(IPCB(skb)->opt)Àï;
 		 */
 		if (ip_options_compile(NULL, skb))
 			goto inhdr_error;/* Èç¹ûÓĞÈÎºÎ´íÎóµÄÑ¡Ïî£¬°ü¾Í»á±»¶ªÆú¡£¶øÒ»ÌõÌØÊâµÄICMPÏûÏ¢¾Í»áËÍ»Ø¸ø´«ËÍÕßÀ´¸æÖªËù·¢ÉúµÄÎÊÌâ¡£ */
@@ -409,6 +419,14 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 		opt = &(IPCB(skb)->opt);
 		/**
 		 * ´¦ÀíIPÔ´Â·ÓÉ
+		 * Ô´Â·ÓÉµÄÓÃ»§¿ÉÒÔÖ¸¶¨ËûËù·¢ËÍµÄÊı¾İ°üÑØÍ¾¾­¹ıµÄ²¿·Ö»òÕßÈ«²¿Â·ÓÉÆ÷¡£ËüÇø±ğÓÚÓÉÖ÷»ú»òÕßÂ·ÓÉÆ÷µÄ»¥Áª²ã£¨IP£©Èí¼ş×ÔĞĞÑ¡ÔñÂ·ÓÉºóµÃ³öµÄÂ·¾¶¡£
+		 *  I P°æ±¾4ÔÚI P±¨Í·ÖĞ¶¨ÒåÁËÒ»¸ö¿ÉÑ¡Ïî£ºLoose Source and Record Route Option¡£
+		 *  Õâ¸ö¿ÉÑ¡ÏîÁĞ³öÁËÒ»¸ö»ò¶à¸öÖĞ¼äÄ¿µÄµØÖ·£¬ÒªÇóÊı¾İ°üÔÚµ½´ï×îÖÕµÄÄ¿µÄµØÖ·Ç°±ØĞë¾­¹ıÕâ¼¸¸öÖĞ¼äµØÖ·¡£
+		 *
+		 *  Ô´Â·ÓÉÑ¡ÏîÊÇIPÊı¾İ±¨Ñ¡ÏîµÄÆäÖĞÖ®Ò»£¬¿ÉÓÃÓÚ²âÊÔÄ³ÌØ¶¨ÍøÂçµÄÍÌÍÂÂÊ£¬Ò²¿ÉÒÔÊÇÊı¾İ±¨ÈÆ¿ª³ö´íµÄÍøÂç¡£
+Ô´Â·ÓÉ¿ÉÒÔ·ÖÎªÁ½Àà£¬Ò»ÀàÊÇÑÏ¸ñÔ´Â·ÓÉÑ¡Ïî£¨Strict Source Route£©£¬Ò»ÀàÊÇËÉÉ¢Ô´Â·ÓÉÑ¡Ïî£¨Loose Source Route£©¡£
+ÑÏ¸ñÔ´Â·ÓÉÑ¡Ïî£º¹æ¶¨IPÊı¾İ±¨Òª¾­¹ıÂ·¾¶ÉÏµÄÃ¿Ò»¸öÂ·ÓÉÆ÷£¬ÏàÁÚÂ·ÓÉÆ÷Ö®¼ä²»µÃÓĞÖĞ¼äÂ·ÓÉÆ÷£¬²¢ÇÒËù¾­¹ıµÄÂ·ÓÉÆ÷µÄË³Ğò²»¿É¸ü¸Ä¡£
+ËÉÉ¢Ô´Â·ÓÉÑ¡Ïî£ºÖ»ÊÇ¸ø³öIPÊı¾İ±¨±ØĞë¾­¹ıµÄÒ»Ğ©¡°Òªµã¡±£¬²¢²»¸ø³öÒ»ÌõÍê±¸µÄÂ·¾¶£¬ÎŞÖ±½ÓÁ¬½ÓµÄÂ·ÓÉÆ÷Ö®¼äµÄÂ·ÓÉÉĞĞèIPÈí¼şµÄÑ°Ö·¹¦ÄÜ²¹³ä¡£ [1]
 		 */
 		if (opt->srr) {
 			struct in_device *in_dev = in_dev_get(dev);
@@ -429,6 +447,10 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 			 * ip_options_rcv_srr¸ù¾İÔ´Â·ÓÉÑ¡Ïî£¬È·¶¨Ê¹ÓÃÄÄ¸öÉè±¸°Ñ¸Ã°ü×ª·¢ÖÁÀ´Ô´µØÂ·ÓÉÁĞ±íÖĞµÄÏÂÒ»¸öÌøµã¡£
 			 * ip_options_rcv_srr»¹µÃ¿¼ÂÇ"ÏÂÒ»Ìøµã"ÊÇ±¾µØÖ÷»úµÄÒ»¸ö½Ó¿ÚµÄ¿ÉÄÜĞÔ¡£Èç¹û·¢ÉúÕâÖÖÊÂÇé£¬´Ëº¯Êı»á°Ñ¸ÃIPµØÖ·Ğ´ÈëIP±¨Í·µÄÄ¿µÄµØIPµØÖ·£¬È»ºó¼ÌĞø¼ì²éÀ´Ô´µØÂ·ÓÉÁĞ±íÖĞµÄÏÂÒ»¸öµØÖ·£¨Èç¹ûÓĞµÄ»°£©¡£ÔÚ³ÌĞòÖĞ£¬Õâ±»³ÆÎª"³¬¿ìÑ­»·×ª·¢"¡£
 			 * Ip_options_rcv_srr»á³ÖĞøä¯ÀÀIP±¨Í·À´Ô´µØÖ·Â·ÓÉÑ¡ÏîÇø¿éÖĞµÄÏÂÒ»¸öÌøµãÁĞ±í¡£Ö±µ½ÆäÕÒµ½Ò»¸ö²»ÊÇÖ÷»ú±¾µØµÄIPµØÖ·¡£Õı³£µÄËµ£¬¸ÃÁĞ±íÖĞ²»»áÓĞÒ»¸öÒÔÉÏµÄ±¾µØIPµØÖ·¡£È»¶ø£¬ÓĞÒ»¸öÒÔÉÏÒ²ÊÇºÏ·¨µÄ¡£
+
+			  ´¦Àí»ùÓÚÔ´Õ¾Ñ°Â·¡£
+            * ´ÓIPÍ·²¿ÌáÈ¡³öÒªÊ¹ÓÃµÄÏÂÒ»Ìø£¬²¢µ÷ÓÃip_route_inputÀ´½øĞĞµÚ¶ş´ÎÂ·ÓÉ²éÕÒ¡£
+            * µÚ¶ş´ÎÂ·ÓÉ²éÕÒÊ¹ÓÃ¸üĞÂµÄ²éÕÒ½á¹û¸²¸ÇÔ­À´µÄskb->dst¡£
 			 */
 			if (ip_options_rcv_srr(skb))
 				goto drop;
@@ -438,8 +460,13 @@ static inline int ip_rcv_finish(struct sk_buff *skb)
 	/**
 	 * dst_inputÊµ¼ÊÉÏ»áµ÷ÓÃ´æ´¢ÓÚskb»º³åÇøµÄdst×Ö¶ÎµÄº¯Êı¡£
 	 * skb->dstµÄ³õÊ¼»¯²»ÊÇÔÚip_rcv_finishµÄ¿ª¶Ë£¬¾ÍÊÇÔÚip_options_rcv_srrµÄÎ²¶Ë¡£
-	 * skb->dst->input»áÉè³Éip_local_deliver»òip_forward£¬ÕâÈ¡¾öÓÚ°üµÄÄ¿µÄµØÖ·¡£
+	 * skb->dst->input»áÉè³É ip_local_deliver »ò ip_forward £¬ÕâÈ¡¾öÓÚ°üµÄÄ¿µÄµØÖ·¡£
 	 * Òò´Ë£¬µ÷ÓÃdst_inputÊ±£¬¾Í¿ÉÒÔÍê³É°üµÄ´¦Àí¡£
+	 *
+	 * rth->u.dst.input = ip_forward;
+	    rth->u.dst.output = ip_output;
+	    ¶à²¥µÄÊÇ ip_mc_output
+
 	 */
 	return dst_input(skb);
 
@@ -475,7 +502,7 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
 
 	/**
 	 * Skb_share_check»á¼ì²é°üµÄÒıÓÃ¼ÆÊıÊÇ·ñ´óÓÚ1£¬´óÓÚ1Ôò±íÊ¾ÄÚºËµÄÆäËû²¿·ÖÓµÓĞ¶Ô¸Ã»º³åÇøµÄÒıÓÃ¡£
-	 * Èç¹ûÒıÓÃ¼ÆÊı´óÓÚ1£¬¾Í»á×Ô¼º½¨ÒéÒ»·İ»º³åÇø¸±±¾¡£
+	 * Èç¹ûÒıÓÃ¼ÆÊı´óÓÚ1£¬¾Í»á×Ô¼º½¨ÒéÒ»·İ»º³åÇø¸±±¾¡£ ±ÈÈçÇ°ÃæµÄĞáÌ½Æ÷ºÍÆäËûÓÃ»§¿ÉÄÜ¶Ô·â°ü¸ĞĞËÈ¤
 	 */
 	if ((skb = skb_share_check(skb, GFP_ATOMIC)) == NULL) {
 		/**
@@ -488,6 +515,10 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
 	/**
 	 * pskb_may_pullµÄ¹¤×÷ÊÇÈ·±£skb->dataËùÇøÓò°üº¬µÄÊı¾İÇøÖÁÉÙºÍIP±¨Í·Ò»Ñù´ó£¬ÒòÎªÃ¿¸öIP°ü£¨°üÀ¨Æ¬¶Î£©±ØĞë°üº¬Ò»¸öÍêÕûµÄIP±¨Í·¡£
 	 * È±Ê§µÄ²¿·Ö¾Í»á´Ó´æ´¢ÔÚskb_shinfo(skb)->fragsÀïµÄÊı¾İÆ¬¶Î¸´ÖÆ¹ıÀ´¡£
+	 *
+	 *  len<=skb.headlen -> return 1
+ len> skb->len -> return 0
+ len<=skb->len -> ½«skb¶àÓÚlenµÄÊı¾İÌŞ³ı¶ªÆú
 	 */
 	if (!pskb_may_pull(skb, sizeof(struct iphdr)))
 		goto inhdr_error;
@@ -540,6 +571,7 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
 		 *		ÕâÊÇÓÉÓÚL2Ğ­Òé£¨Èçethernet£©»áÌî³äÓĞĞ§¸ºÔØ£¬ËùÒÔ£¬ÔÚIPÓĞĞ§¸ºÔØÖ®ºó¿ÉÄÜÓĞ¶àÓàµÄ×Ö½Ú.
 		 * °üµÄ³ß´çÖÁÉÙºÍIP±¨Í·µÄ³ß´çÒ»Ñù´ó¡£
 		 *		ÕâÊÇÓÉÓÚIP±¨Í·²»ÄÜ·Ö¶ÎµÄÊÂÊµ¡£Òò´Ë£¬Ã¿¸öIPÆ¬¶Î±ØĞëÖÁÉÙ°üº¬Ò»¸öIP±¨Í·¡£
+		 *		ihlÄ¬ÈÏ1->32Î»(4×Ö½Ú) ÒÔ32Î»Îªµ¥Î»¼ÆËãµÄ
 		 */
 		if (skb->len < len || len < (iph->ihl<<2))
 			goto inhdr_error;
@@ -558,6 +590,8 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt)
 			__pskb_trim(skb, len);
 			/**
 			 * ÓÉÓÚ±¨ÎÄÄÚÈİ·¢ÉúÁË¸Ä±ä£¬¶øÓ²¼ş¼ÆËãµÄĞ£ÑéºÍ¿ÉÄÜÊÇ¼ÆËãÁËÌî³äµÄ±¨ÎÄ£¬´ËÊ±Ó¦µ±Ê§Ğ§¡£
+			 * CHECKSUM_HW Ó²¼ş¼ÆËãÁËL4µÄÓĞĞ§ºÉÔØĞ£ÑéºÍ
+			 * CHECKSUM_UNNECESSARY ÓĞĞ§ºÉÔØºÍÎ±±¨Í·¶¼¼ÆËãÁËĞ£ÑéºÍ(»Ø»·Éè±¸»áÊ¹ÓÃ)
 			 */
 			if (skb->ip_summed == CHECKSUM_HW)
 				skb->ip_summed = CHECKSUM_NONE;

@@ -83,6 +83,13 @@ int ip_forward(struct sk_buff *skb)
 
 	/**
 	 * Router Alert选项（如果存在），则调用ip_call_ra_chain，如果ip_call_ra_chain发现有套口对此包有兴趣，则放弃转发。
+	 * Router Alert选项的主要应用场景之一是与多播协议（如MLD，Multicast Listener Discovery）结合使用。
+	 * 在多播通信中，由于报文的目的地址是组播地址而不是特定设备的接口地址，这些报文通常不会被上送到相应的协议模块进行处理。
+	 * 通过在报文头部携带Router Alert选项，设备可以指示路由器即使报文的目的地址不是其接口地址，也应将这些报文上送给相应的协议模块处理，从而维护正常的组成员关系。
+        在配置Router Alert选项时，网络设备可以设置为全局丢弃未携带该选项的MLD报文，以提高设备性能和安全性。
+	 同时，路由器在发送MLD报文时也可以选择是否携带Router Alert选项，以适应不同的网络环境和设备要求。
+总的来说，Router Alert选项提供了一种机制，使得源设备能够控制中间路由器对特定数据包的处理方式，从而满足特定的网络通信需求。
+	 然而，由于现代网络设备对Router Alert选项的支持程度可能有所不同，因此在实际应用中需要仔细考虑其适用性和兼容性。
 	 */
 	if (IPCB(skb)->opt.router_alert && ip_call_ra_chain(skb))
 		return NET_RX_SUCCESS;
@@ -118,6 +125,7 @@ int ip_forward(struct sk_buff *skb)
 
 	/**
 	 * IPSEC安全检查失败。
+	 * IPSEC 是一种给ip加密的算法
 	 */
 	if (!xfrm4_route_forward(skb))
 		goto drop;
