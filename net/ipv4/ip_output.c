@@ -361,9 +361,10 @@ int ip_queue_xmit(struct sk_buff *skb, int ipfragok)
 
 		/* Use correct destination address if we have options. */
 		/**
-		 * daddr是出包使用的路由地址。如果是源路由，则使用IP选项中设定的地址。
+		 * daddr是出包使用的路由地址。如果是源路由，则使用IP选项中设定的地址。 目的地址
 		 */
 		daddr = inet->daddr;
+        // 如果IP报头含Source Route 选项，就把daddr变量设置成原路径中的下个跳点,inet->faddr
 		if(opt && opt->srr)
 			daddr = opt->faddr;
 
@@ -389,7 +390,7 @@ int ip_queue_xmit(struct sk_buff *skb, int ipfragok)
 				goto no_route;
 		}
 		/**
-		 * 将查询到的路由缓存到sock结构中。
+		 * 将查询到的路由缓存到sock结构中。 	sk->sk_dst_cache = dst;
 		 */
 		__sk_dst_set(sk, &rt->u.dst);
 		/**

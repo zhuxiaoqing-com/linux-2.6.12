@@ -29,7 +29,8 @@ dst_input
                 ip_evictor  逐个删除不完整包的ipq结构。从最旧的入手，直到片段所用的内存降到 sysctl_ipfrag_low_thresh(192*1024;) 值以下。
             ip_find()找到ipq; 如果之前没有分片缓存起来的话就新建一个ipq;
             ip_frag_queue 将片段加入到ipq队列中
-            检测 第一个和最后一个片段都已经接收，而且片段总长度等于原有IP包的尺寸。成功就用ip_frag_reasm 将这些片段联合起来获得完整的ip包;
+            检测 第一个和最后一个片段都已经接收，而且片段总长度等于原有IP包的尺寸。
+                成功就用ip_frag_reasm 将这些片段联合起来获得完整的ip包; 把head以后所有的碎片都当作是head frag_list里面的分片来处理
             将完整的包return出去
 
     ip_local_deliver_finish
