@@ -257,14 +257,16 @@ static inline void ip_select_ident(struct iphdr *iph, struct dst_entry *dst, str
 
 static inline void ip_select_ident_more(struct iphdr *iph, struct dst_entry *dst, struct sock *sk, int more)
 {
-	if (iph->frag_off & htons(IP_DF)) {
+    // https://blog.csdn.net/lmjjw/article/details/9992131 该网址说的
+    // 这个函数只不过是判断了下DF位(主要是为了处理win95的bug),然后调用__ip_select_ident.
+	if (iph->frag_off & htons(IP_DF)) { // 禁止分片
 		if (sk && inet_sk(sk)->daddr) {
-			iph->id = htons(inet_sk(sk)->id);
-			inet_sk(sk)->id += 1 + more;
+			iph->id = htons(inet_sk(sk)->id); // 使用sock中指定的id
+			inet_sk(sk)->id += 1 + more; // sock中id递增
 		} else
 			iph->id = 0;
 	} else
-		__ip_select_ident(iph, dst, more);
+		__ip_select_ident(iph, dst, more); // 可分片ip报文选择id
 }
 
 /*
