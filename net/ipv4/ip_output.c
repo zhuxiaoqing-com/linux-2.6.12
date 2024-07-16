@@ -959,7 +959,7 @@ int ip_append_data(struct sock *sk,
 	 * 要加入IP报头的IP选项。当此变量为NULL时，就没有选项。
 	 */
 	struct ip_options *opt = NULL;
-	int hh_len;
+	int hh_len; //是L2报头的长度
 	/**
 	 * 外部报头。exthdrlen是由rt间接取得的。
 	 * 外部报头的范例是那些由ipsec套件里的协议所使用的报头，例如鉴定报头（AH）以及封装安全有效负载报头（ESP）。
@@ -972,7 +972,8 @@ int ip_append_data(struct sock *sk,
 	int copy;
 	int err;
 	int offset = 0;
-	unsigned int maxfraglen, fragheaderlen;
+	unsigned int maxfraglen,  // ip片段的最大尺寸
+    fragheaderlen;// ip报头的尺寸
 	int csummode = CHECKSUM_NONE;
 
 	if (flags&MSG_PROBE)
@@ -1041,7 +1042,7 @@ int ip_append_data(struct sock *sk,
 	 */
 	fragheaderlen = sizeof(struct iphdr) + (opt ? opt->optlen : 0);
 	/**
-	 * maxfraglen是IP片段的最大尺寸（基于路径PMTU）。
+	 * maxfraglen是IP片段的最大尺寸（基于路径PMTU）。 这里~7是因为ip的length单位是32位的 所以必须将其变成32的倍数 这里~7会丢失一点数据
 	 */
 	maxfraglen = ((mtu - fragheaderlen) & ~7) + fragheaderlen;
 
@@ -1058,6 +1059,7 @@ int ip_append_data(struct sock *sk,
 	/*
 	 * transhdrlen > 0 means that this is the first fragment and we wish
 	 * it won't be fragmented in the future.
+	 * Transhdrlen > 0意味着这是第一个片段，我们希望未来不会被分割。
 	 */
 	/**
 	 * 这里初始化的局部变量csummode会被指派给第一缓冲区的skb->ip_summed。
@@ -1360,6 +1362,8 @@ error:
 }
 
 /**
+ * sendmsg需要做拷贝;把要传输的数据从用户空间移往内核空间。
+ * 内核提供另一个接口给用户空间应用程序：sendfile;此接口允许应用程序优化传输并拷贝数据;这个接口通常被叫做零拷贝的TCP/UDP
  * 当网卡支持分散/聚集IO时，实现"0拷贝"TCP/IP用到的接口。
  * 与ip_append_data对应。
  * 当前由UDP使用，TCP中对应的函数是do_tcp_sendpage
@@ -1451,7 +1455,7 @@ ssize_t	ip_append_page(struct sock *sk, struct page *page,
 			skb->h.raw = data;
 
 			if (fraggap) {
-				skb->csum = skb_copy_and_csum_bits(
+				skb->csum = skb_copy_and_csum_bits(// 这里会分配 frags 网卡支持分散/聚集IO
 					skb_prev, maxfraglen,
 					data, fraggap, 0);
 				skb_prev->csum = csum_sub(skb_prev->csum,
@@ -1471,6 +1475,7 @@ ssize_t	ip_append_page(struct sock *sk, struct page *page,
 			len = size;
 		/**
 		 * 判断是否可以与合并
+		 * 检查新片段应该加入的位置是否和最后一个片段结尾的位置相吻合,如果可能合并就直接更新长度就好
 		 */
 		if (skb_can_coalesce(skb, i, page, offset)) {
 			skb_shinfo(skb)->frags[i-1].size += len;/* 直接修改上一个frag合并。 */
@@ -1530,20 +1535,46 @@ int ip_push_pending_frames(struct sock *sk)
 		goto out;
 	tail_skb = &(skb_shinfo(skb)->frag_list);
 
-	/* move skb->data to ip header from ext header */
+    /**
+     *  head指向L2报头
+	 * data指向ip报头
+	 * tail指向L2有效荷载尾部;
+	 * end指向缓冲区的尾部(缓冲区的尾部是缓冲区有多大 tail指的是实际数据的尾部在哪里)
+     *
+     *
+     *
+     * 把第一个skb之后的所有skb都放入 frag_list; frag_list用来存储ip分片
+     * 并更新该链表头部的缓冲区的len和data_len字段以便于查核所有片段。
+     * 因为缓冲区是排入frag_list的，所以会被sk_write_queue链表清出。
+     * 建立新链表所需的时间很短（没有拷贝数据，只修改指针）。
+     * 而结果就是释放sk_write_queue链表，使得L4层认定数据已传输。
+     * 现在数据已流入L4层之手，完全在IP层的掌控下了。
+     */
+
+	/* move skb->data to ip header from ext header  将skb->数据从ext头移动到IP头 */
+    //data没有指向ip报头的话 排除ext头 将其向后移动到ip报头的位置
 	if (skb->data < skb->nh.raw)
 		__skb_pull(skb, skb->nh.raw - skb->data);
 	/**
 	 * 这个循环是计算所有分片的总长。
+	 * h指向L4
+	 * nh指向L3
 	 */
 	while ((tmp_skb = __skb_dequeue(&sk->sk_write_queue)) != NULL) {
-		__skb_pull(tmp_skb, skb->h.raw - skb->nh.raw);
+		__skb_pull(tmp_skb, skb->h.raw - skb->nh.raw); // temp_skb 排除ip报头 因为tmp_skb已经都被当做第一个skb的分片了
+        /**
+         * 将处理过的tmp_skb链接到目标数据包链表的末尾。首先，将tmp_skb的地址赋值给*tail_skb
+         * （假设tail_skb是一个指向当前链表末尾数据包下一个指针位置的指针），然后更新tail_skb为指向tmp_skb的next指针，
+         * 以便后续操作可以继续链接新的数据包。
+         *
+         * &(tmp_skb->next) 是取地址操作符，它获取 tmp_skb->next 的地址，即 tmp_skb 节点中 next 指针的内存地址。
+         */
 		*tail_skb = tmp_skb;
 		tail_skb = &(tmp_skb->next);
 		skb->len += tmp_skb->len;
 		skb->data_len += tmp_skb->len;
 		skb->truesize += tmp_skb->truesize;
-		__sock_put(tmp_skb->sk);
+		__sock_put(tmp_skb->sk); // 减少sk的引用计数
 		tmp_skb->destructor = NULL;
 		tmp_skb->sk = NULL;
 	}
@@ -1565,7 +1596,7 @@ int ip_push_pending_frames(struct sock *sk)
 	 * 计算DF标志。
 	 */
 	if (inet->pmtudisc == IP_PMTUDISC_DO || /* 套接字希望进行PMTU发现 */
-	    (!skb_shinfo(skb)->frag_list && ip_dont_fragment(sk, &rt->u.dst)))
+	    (!skb_shinfo(skb)->frag_list && ip_dont_fragment(sk, &rt->u.dst))) // 数据包没有分片列表且套接字不允许分片：
 		df = htons(IP_DF);/* df反映出包的"不分段状态" */
 
 	/**
@@ -1641,11 +1672,11 @@ out:
 	 * 这是因为后续相同目的地的包会重复使用cork结构.
 	 */
 	inet->cork.flags &= ~IPCORK_OPT;
-	if (inet->cork.opt) {
+	if (inet->cork.opt) { // ip可选项
 		kfree(inet->cork.opt);
 		inet->cork.opt = NULL;
 	}
-	if (inet->cork.rt) {
+	if (inet->cork.rt) {//ip 路由器缓存
 		ip_rt_put(inet->cork.rt);
 		inet->cork.rt = NULL;
 	}

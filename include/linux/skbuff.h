@@ -322,7 +322,7 @@ struct sk_buff {
 		struct iphdr	*iph;
 		struct ipv6hdr	*ipv6h;
 		struct arphdr	*arph;
-		unsigned char	*raw;
+		unsigned char	*raw; // ip报头的数据; raw可以当成是ip报头的起始位置
 	} nh;
 
 	union {
@@ -468,6 +468,11 @@ struct sk_buff {
 	 */
 	atomic_t		users;
 	/**
+	 * head指向L2报头
+	 * data指向ip报头
+	 * tail指向L2有效荷载尾部;
+	 * end指向缓冲区的尾部(缓冲区的尾部是缓冲区有多大 tail指的是实际数据的尾部在哪里)
+	 *
 	 * 它们表示缓冲区和数据部分的边界。
 	 * 在每一层申请缓冲区时，它会分配比协议头或协议数据大的空间。
 	 * head和end指向缓冲区的头部和尾部，而data 和tail 指向实际数据的头部和尾部。
@@ -990,9 +995,9 @@ static inline unsigned char *skb_push(struct sk_buff *skb, unsigned int len)
 
 static inline unsigned char *__skb_pull(struct sk_buff *skb, unsigned int len)
 {
-	skb->len -= len;
+	skb->len -= len; // len: 主缓冲区中的数据长度（data指针指向它）和分片中的数据长度。
 	BUG_ON(skb->len < skb->data_len);
-	return skb->data += len;
+	return skb->data += len; // data指向ip报头; +len 说明是抛弃前面一些数据;起始地址往后移
 }
 
 /**

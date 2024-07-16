@@ -526,6 +526,8 @@ int udp_sendmsg(struct kiocb *iocb, struct sock *sk, struct msghdr *msg,
 	 * 局部标志corkreq的初始化取决于多个因素，而此标志会传给ip_append_data，用于指出是否应该使用缓冲区机制。其中一些因素是：
 	 *		MSG_MORE：				此标志可以在每次传输请求时单独设定或清除。
 	 *		corkflag（UDP_CORE）：	这个标志只会对套接字设定一次，然后一直保持有交，直到显式的被关闭为止。
+	 *
+	 *		corkflag:标识发送的UDP数据是否组成一个单独的IP数据报发送出去，由UDP的UDP_CORK选项设置。
 	 */
 	int corkreq = up->corkflag || msg->msg_flags&MSG_MORE;
 
