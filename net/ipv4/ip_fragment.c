@@ -144,6 +144,9 @@ struct ipq {
 	 */
 	struct sk_buff	*fragments;	/* linked list of received fragments	*/
 	/**
+	 * 当前已接收到分片中offset最大的那个分片的offset值加上其长度值，
+      即分片末尾处在整个原始数据报中的位置，
+	 *
 	 * 偏移量最大的的片段的结尾处的偏移量。
 	 * 当最后一个片段（MF＝0的片段）已经接收时，len会指出原有IP包的尺寸。
 	 */
@@ -234,6 +237,14 @@ int sysctl_ipfrag_secret_interval = 10 * 60 * HZ;
 
 /**
  * 为了防止DOS攻击，定期重新组织重组片段。
+ *
+ * 所有的分片重组都是通过ipq散列表进行的。
+ * 随着后续ipq的添加或删除,使得散列表中的ipq的分布变得不均匀，处理性能会大大降低，因此需要定时对散列表进行重写组装。
+ * 这样做同时也是为了防御DOS攻击
+ *
+ * 散列表的定时重组是通过 ipfrag_secret_timer 定时器实现的，在 ipfrag_init() 中对 ipfrag_secret_timer 定时器的初始化。
+ * 在该函数中还初始化了 ipfrag_hash_rnd 变量，该变量主要用来与 IP 首部中的源地址、目的地址等构成 ipq 散列表的关键字。
+ * 每次重组时都会将 ipfrag_hash_rnd 更新为一个新的随机值，并重新设置 ipfrag_secret_timer 定时器，时间跨度为 10 min。
  */
 static void ipfrag_secret_rebuild(unsigned long dummy)
 {
@@ -274,7 +285,7 @@ static void ipfrag_secret_rebuild(unsigned long dummy)
 		}
 	}
 	write_unlock(&ipfrag_lock);
-
+    //重新设置重构定时器的下次到期时间
 	mod_timer(&ipfrag_secret_timer, now + sysctl_ipfrag_secret_interval);
 }
 /**
@@ -382,14 +393,14 @@ static void ip_evictor(void)
 	struct ipq *qp;
 	struct list_head *tmp;
 	int work;
-
+    /*在清理前再次对当前消耗的内存量做测试，若少于sysctl_ipfrag_low_thresh，则不进行清理*/
 	work = atomic_read(&ip_frag_mem) - sysctl_ipfrag_low_thresh;
 	if (work <= 0)
 		return;
 
 	while (work > 0) {
 		read_lock(&ipfrag_lock);
-		if (list_empty(&ipq_lru_list)) { //最近最久没有没有被使用的链表，链表头的ipq最久没有被使用
+		if (list_empty(&ipq_lru_list)) { //最近最久没有没有被使用的链表，链表头的ipq最久没有被使用  //若lru链表为空，解锁后返回
 			read_unlock(&ipfrag_lock);
 			return;
 		}
@@ -398,12 +409,12 @@ static void ip_evictor(void)
 		atomic_inc(&qp->refcnt); //增加ipq的引用计数，防止其突然消失
 		read_unlock(&ipfrag_lock);
 
-		spin_lock(&qp->lock);
-		if (!(qp->last_in&COMPLETE)) //ipq没有接收完全
+		spin_lock(&qp->lock);  //在删除分片前后要做同步保护
+		if (!(qp->last_in&COMPLETE)) //ipq没有接收完全  /*若分片还未到齐，则ipq从散列表及lru链表中删除。ipq_kill只删除不释放*/
 			ipq_kill(qp);
 		spin_unlock(&qp->lock);
 
-		ipq_put(qp, &work);
+		ipq_put(qp, &work); //ipq_put真正删除ipq及其所有分片
 		IP_INC_STATS_BH(IPSTATS_MIB_REASMFAILS);
 	}
 }
@@ -443,6 +454,7 @@ static void ip_expire(unsigned long arg)
 	 * ipq包含IP包的第一个片段，就传回一个ICMP_TIME_ECCEEDED消息给源主机。
 	 * 本地主机必须接收了第一个片段，才可以传输ICMP消息，因为该消息必须在它的有效载荷中包含原有IP包的一部分，而且只有第一个片段才包含原有的IP的报头（未分段包的所有选项）以及所有或部分L4报头。
 	 */
+    //若第一个分片已经到达，则发送分片组装超时ICMP出错报文
 	if ((qp->last_in&FIRST_IN) && qp->fragments != NULL) {/* 如果 */
 		struct sk_buff *head = qp->fragments;
 		/* Send an ICMP "Fragment Reassembly Timeout" message. */
@@ -496,6 +508,7 @@ static struct ipq *ip_frag_intern(unsigned int hash, struct ipq *qp_in)
 	/**
 	 * 如果设置定时器成功，那么，为了避免定时器引用一个不存在的结构，这里需要将它的引用计数加1.
 	 */
+    /* 安装ipq的组装超时定时器，定时为 sysctl_ipfrag_time */
 	if (!mod_timer(&qp->timer, jiffies + sysctl_ipfrag_time))
 		atomic_inc(&qp->refcnt);
 
@@ -524,6 +537,7 @@ static struct ipq *ip_frag_intern(unsigned int hash, struct ipq *qp_in)
 }
 
 /* Add an entry to the 'ipq' queue for a newly received IP datagram. */
+/*每当接收到一个属于新的ip数据报的分片时，会为其创建对应的iqp，并初始化其组装超时定时器*/
 static struct ipq *ip_frag_create(unsigned hash, struct iphdr *iph, u32 user)
 {
 	struct ipq *qp;
@@ -613,6 +627,8 @@ static inline struct ipq *ip_find(struct iphdr *iph, u32 user)
  * 把指定的片段插入和同一个IP包相关的片段链表（ipq结构）中。
  *		qp:		片段所属的IP包。
  *		skb:	要插入的新片段。
+ *
+ *		https://baijiahao.baidu.com/s?id=1740237134500308139&wfr=spider&for=pc
  */
 static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 {
@@ -630,9 +646,16 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 
 	/**
 	 * 从报头中取出偏移量。
+	 * 取出ip首部中的标志位、片偏移及首部长度字段，并计算片偏移值和首部长度值
+	 * ihl：IP首部
+	 * len:ip首部+ip负载
+	 * offset指向Ip负载开始处
+	 * end指向ip负载结束处
+	 * 详细看 ip_frag_queue.jpg
 	 */
  	offset = ntohs(skb->nh.iph->frag_off);
 	flags = offset & ~IP_OFFSET;
+    //ip首部中的片偏移字段为13位，表示的是8字节的倍数
 	offset &= IP_OFFSET;
 	offset <<= 3;		/* offset is in 8-byte chunks */ // 默认是8字节一位 将其<<3
  	ihl = skb->nh.iph->ihl * 4;// 报头长度
@@ -640,6 +663,7 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 	/* Determine the position of this fragment. */
 	/**
 	 * end是片段在原始包中的位置。
+	 * 计算分片末尾处在原始数据报中的位置
 	 */
  	end = offset + skb->len - ihl;
 
@@ -755,6 +779,10 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 		}
 	}
 
+    /*若和后一个分片有重叠，则还需判断重叠部分的数据长度是否超过下一个分片的数据长度，若没有超过则调整
+下一个分片，超过这需要释放下一个分片后再检查与后面第二个分片的数据是否有重叠，如此反复，直到完成后面对
+所有分片的检测。调整分片的偏移值、已接收分片总长度等*/
+
 	/**
 	 * 处理过前面的片段后，此函数现在可以处理后续片段可能的重叠了。
 	 */
@@ -807,7 +835,7 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
 			frag_kfree_skb(free_it, NULL);
 		}
 	}
-
+    //记录当前分片的偏移值
 	FRAG_CB(skb)->offset = offset;
 
 	/* Insert this fragment in the chain of fragments. */
@@ -823,17 +851,18 @@ static void ip_frag_queue(struct ipq *qp, struct sk_buff *skb)
  	if (skb->dev)
  		qp->iif = skb->dev->ifindex;
 	skb->dev = NULL;
+    //更新ipq的时间戳
 	qp->stamp = skb->stamp;
-	qp->meat += skb->len;
-	atomic_add(skb->truesize, &ip_frag_mem);
-	if (offset == 0)
+	qp->meat += skb->len;    //累计该分片已收到的分片总长度
+	atomic_add(skb->truesize, &ip_frag_mem);    //累计分片组装模块所占的内存
+	if (offset == 0) //若片偏移值为0，说明当前分片为第一个分片，设置FIRST_IN
 		qp->last_in |= FIRST_IN;
 
 	write_lock(&ipfrag_lock);
 	/**
 	 * 将qp移到全局链表的尾部，以表示它最近被访问过。
 	 */
-	list_move_tail(&qp->lru_list, &ipq_lru_list);
+	list_move_tail(&qp->lru_list, &ipq_lru_list);   //调整所属ipq在ipq_lru_list中的位置，这是为了在占用内存超过阈值时可以先释放最久未用的那些分片
 	write_unlock(&ipfrag_lock);
 
 	return;
@@ -853,19 +882,22 @@ static struct sk_buff *ip_frag_reasm(struct ipq *qp, struct net_device *dev)
 	struct sk_buff *fp, *head = qp->fragments;
 	int len;
 	int ihlen;
-
+/*组装前，先将此ipq节点从ipq散列表和ipq_lru_list表中断开，并删除定时器*/
 	ipq_kill(qp);
 
 	BUG_TRAP(head != NULL);
 	BUG_TRAP(FRAG_CB(head)->offset == 0);
 
 	/* Allocate a new buffer for the datagram. */
+    //计算原始数据报包括ip首部的总长度，
 	ihlen = head->nh.iph->ihl*4;
 	len = ihlen + qp->len;
 
 	if(len > 65535)
 		goto out_oversize;
 
+    /*在组装分片时，所有的分片都会组装到第一个分片上，因此第一个分片不能时克隆的，
+    若是克隆的，则需为分片组装重新分配一个skb*/
 	/* Head of list must not be cloned. */     //头节点必须没有被克隆过
 	if (skb_cloned(head) && pskb_expand_head(head, 0, 0, GFP_ATOMIC))
 		goto out_nomem;
@@ -874,6 +906,10 @@ static struct sk_buff *ip_frag_reasm(struct ipq *qp, struct net_device *dev)
     /* If the first fragment is fragmented itself, we split
      * it to two chunks: the first with data and paged part
      * and the second, holding only fragments. */
+    /*分片队列的第一个skb不能既带有数据，又带有分片，也即是其frag_list上不能有分片skb，
+  若有则重新分配一个skb。最终效果时，head自身不包括数据，其frag_list上连接着所有分片的skb。
+  这也是skb的一种表现形式，不一定是一个连续的数据块，但最终会调用skb_linearize()将这些数据都复制到
+  一个连续的数据块中*/
 	if (skb_shinfo(head)->frag_list) {
 		struct sk_buff *clone;
 		int i, plen = 0;
@@ -899,6 +935,7 @@ static struct sk_buff *ip_frag_reasm(struct ipq *qp, struct net_device *dev)
 		clone->ip_summed = head->ip_summed;
 		atomic_add(clone->truesize, &ip_frag_mem);
 	}
+    /*把所有分片组装起来，即将分片连接到第一个skb中的frag_list上，同时还需要遍历所有分片，重新计算ip数据报长度以及校验和等。*/
     //把head以后所有的碎片都当作是head frag_list里面的分片来处理
 	skb_shinfo(head)->frag_list = head->next;
 	skb_push(head, head->data - head->nh.raw);
@@ -922,10 +959,12 @@ static struct sk_buff *ip_frag_reasm(struct ipq *qp, struct net_device *dev)
 	head->dev = dev;
 	head->stamp = qp->stamp;
 
+//重置首部长度、片偏移、标志位和总长度
 	iph = head->nh.iph;
 	iph->frag_off = 0;
 	iph->tot_len = htons(len);
 	IP_INC_STATS_BH(IPSTATS_MIB_REASMOKS);
+    //既然各分片都已处理完，释放ipq的分片队列
 	qp->fragments = NULL;
 	return head;
 

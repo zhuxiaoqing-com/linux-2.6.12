@@ -524,12 +524,13 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff*))
 {
 	struct iphdr *iph;
 	int raw = 0;
-	int ptr;
+	int ptr;// 要被分段的封包里的偏移量，它的值会随着分段工作的进行而移动;
 	struct net_device *dev;
 	struct sk_buff *skb2;
+    //left 初值设置为IP封包的长度;计算left时， 会减去hlen(l2报头长度)，因为这个元素不是IP有效荷载的一部分，而且该函数必须为其保留空间，因为它将会被拷贝到每个片段;
 	unsigned int mtu, hlen, left, len, ll_rs;
 	int offset;
-	int not_last_frag;
+	int not_last_frag;// 不是最后一个分段
 	struct rtable *rt = (struct rtable*)skb->dst;
 	int err = 0;
 
@@ -546,6 +547,7 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff*))
 
 	/**
 	 * 如果输入的IP包因为来源地设有DF标志而无法被分段，则ip_fragment会传回一个ICMP包给来源地告知此问题。然后丢弃该包。
+	 * 远程不允许分段 但是skb本地允许分段 发送ICMP
 	 */
 	if (unlikely((iph->frag_off & htons(IP_DF)) && !skb->local_df)) {
 		icmp_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
@@ -726,7 +728,7 @@ slow_path:
 	/*
 	 *	Fragment the datagram.
 	 */
-
+    //<<3 是因为ip使用32位为单位
 	offset = (ntohs(iph->frag_off) & IP_OFFSET) << 3;
 	/**
 	 * not_last_frag标识是不是最后一个分片。
@@ -751,7 +753,7 @@ slow_path:
 		/* IF: we are not sending upto and including the packet end
 		   then align the next start on an eight byte boundary */
 		/**
-		 * RFC强制要求每个片段8字节对齐。
+		 * RFC强制要求每个片段8字节对齐。 除非是最后一个分片; len<mtu的时候说明是最后一个;
 		 */
 		if (len < left)	{
 			len &= ~7;
