@@ -384,6 +384,10 @@ static void unlink_from_pool(struct inet_peer *p)
 /**
  * 清除未用链表中的项目.
  * 		ttl:		inet_peer实例必须在未用链表中停留多久才能被删除。当为0时，任何实例都可以被删除。
+ *
+ * 		当一个项目到期时,会被插入至未用链表中。
+ * 		其头和尾是由两个全局变量inet_peer_unused_head和inet_peer_unused_tailp所指。
+ * 		未用链表是有inet_peer_unused_lock锁保护
  */
 static int cleanup_once(unsigned long ttl)
 {
@@ -512,12 +516,13 @@ static void peer_check_expire(unsigned long dummy)
 	int i;
 	int ttl;
 
-	if (peer_total >= inet_peer_threshold)
-		ttl = inet_peer_minttl;
-	else
+	if (peer_total >= inet_peer_threshold)// 大于阈值 系统视为负载沉重;
+		ttl = inet_peer_minttl; //120秒内没活动直接删除
+	else// 在负载不沉重的系统上,此值界于120秒和10分钟(inet_peer_maxttl)之间,和味觉的inet_peer项目数组（peer_total）成反比 也就是项目越多，到期的越快
 		ttl = inet_peer_maxttl
 				- (inet_peer_maxttl - inet_peer_minttl) / HZ *
 					peer_total / inet_peer_threshold * HZ;
+    // 每次最多清理30个元素数目
 	for (i = 0; i < PEER_MAX_CLEANUP_WORK && !cleanup_once(ttl); i++);
 
 	/* Trigger the timer after inet_peer_gc_mintime .. inet_peer_gc_maxtime

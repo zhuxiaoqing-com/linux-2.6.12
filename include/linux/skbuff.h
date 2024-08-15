@@ -356,6 +356,9 @@ struct sk_buff {
 	 * 这是缓冲区中数据部分的长度。它包括主缓冲区中的数据长度（data指针指向它）和分片中的数据长度。
 	 * 它的值在缓冲区从一个层向另一个层传递时改变，因为往上层传递，旧的头部就没有用了，而往下层传递，需要添加本层的头部。
 	 * len 同样包含了协议头的长度。
+	 *
+	 * 具体来说，skb->len包括了IP头部、上层协议（如TCP、UDP）的头部以及数据部分。
+	 * 但是，当数据包在网络设备中传输时，链路层（如以太网）会在数据包前面添加一个链路层报头（如以太网头部），这个报头并不包含在skb->len中。
 	 */
 	unsigned int		len,
 	/**
@@ -922,6 +925,7 @@ static inline void skb_fill_page_desc(struct sk_buff *skb, int i,
 
 /*
  *	Add data to an sk_buff
+ *	增加len数据;将数据尾部tail增加 和字节数len增加 从尾部插入;
  */
 static inline unsigned char *__skb_put(struct sk_buff *skb, unsigned int len)
 {
@@ -1089,6 +1093,22 @@ static inline int skb_tailroom(const struct sk_buff *skb)
  */
 /**
  * skb_reserve可以在缓冲区的头部预留一定的空间，它通常被用来在缓冲区中插入协议头或者在某个边界上对齐
+ *
+ * skb->data：这是一个指向 sk_buff 中实际数据的第一个字节的指针。增加这个指针意味着我们实际上是在移动“视图”的起始点，
+ * 使得在原始数据的开头部分预留出了一段空间。但请注意，这并不会改变存储在 sk_buff 中的数据本身或其总长度（skb->len）。
+skb->tail：这个指针指向 sk_buff 中最后一个有效数据的下一个字节。
+ 通常，这个指针用于指示当前已经写入的数据量（即 skb->len 的值）。通过增加这个指针，
+ 我们实际上是在“假装”已经在这个预留的空间中写入了一些数据，尽管实际上这些数据并不存在。
+ 这有助于维护 sk_buff 的内部一致性，因为 skb->len、skb->data 和 skb->tail 之间的关系需要保持正确。
+
+ 注意事项
+使用 skb_reserve 后，虽然预留了空间，但这部分空间实际上是“空”的，即它不包含任何有效数据。
+ 因此，在插入新的协议头或数据之前，这部分空间是不可用的。
+如果预留的空间超出了 sk_buff 头部剩余的空间（即 skb_headroom(skb) 返回的值），那么可能会导致内存分配或数据复制操作，以扩展 sk_buff 的头部空间。
+预留空间后，如果需要插入数据，应使用 skb_push 或直接写入到 skb->data 指向的位置。
+skb_reserve 不会改变 skb->len 的值，因为它只是预留了空间，并没有实际写入数据。
+
+ 起始就是将data和tail都向后移动len个字节 给len字节插入到头部
  */
 static inline void skb_reserve(struct sk_buff *skb, unsigned int len)
 {

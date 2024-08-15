@@ -527,7 +527,7 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff*))
 	int ptr;// 要被分段的封包里的偏移量，它的值会随着分段工作的进行而移动;
 	struct net_device *dev;
 	struct sk_buff *skb2;
-    //left 初值设置为IP封包的长度;计算left时， 会减去hlen(l2报头长度)，因为这个元素不是IP有效荷载的一部分，而且该函数必须为其保留空间，因为它将会被拷贝到每个片段;
+    //left 初值设置为IP封包的长度;计算left时， 会减去hlen(ip报头长度)，因为这个元素不是IP有效荷载的一部分，而且该函数必须为其保留空间，因为它将会被拷贝到每个片段;
 	unsigned int mtu, hlen, left, len, ll_rs;
 	int offset;
 	int not_last_frag;// 不是最后一个分段
@@ -707,6 +707,7 @@ int ip_fragment(struct sk_buff *skb, int (*output)(struct sk_buff*))
 slow_path:
 	/**
 	 * 需要进行分片的数据长度，不含L2报头。初值是报文长度。
+	 * 这里是skb->len -iphlen   skb->len应该还不含有l2的报头
 	 */
 	left = skb->len - hlen;		/* Space per frame */
 	/**
@@ -716,6 +717,9 @@ slow_path:
 
 	/**
 	 * 计算链路层保留空间
+	 * IP层可以从路由表知道用于传输片段的L2设备是什么。
+	 * ip_fragment函数可以从相关的net_device数据接口取出和该设备协议相关的报头尺寸.
+	 * 此值会有LL_RESERVED_SPACE[_EXTRA]宏对齐16字节边界，而且会存储在局部变量ll_rs Link Layer Reserved Space,链路层保留空间
 	 */
 #ifdef CONFIG_BRIDGE_NETFILTER
 	/* for bridged IP traffic encapsulated inside f.e. a vlan header,
@@ -728,10 +732,11 @@ slow_path:
 	/*
 	 *	Fragment the datagram.
 	 */
-    //<<3 是因为ip使用32位为单位
+    //<<3 是因为ip使用32位为单位  偏移
 	offset = (ntohs(iph->frag_off) & IP_OFFSET) << 3;
 	/**
-	 * not_last_frag标识是不是最后一个分片。
+	 * not_last_frag标识是不是最后一个分片。  frag_off：分片在原始报文中的偏移
+	 * 不分片位（DF）和后继分片（MF）
 	 */
 	not_last_frag = iph->frag_off & htons(IP_MF);
 
@@ -780,10 +785,10 @@ slow_path:
 		 * 从skb中复制一些字段到skb2中，其中一些字段由ip_copy_metadata处理。
 		 */
 		ip_copy_metadata(skb2, skb);
-		skb_reserve(skb2, ll_rs);
-		skb_put(skb2, len + hlen);
-		skb2->nh.raw = skb2->data;
-		skb2->h.raw = skb2->data + hlen;
+		skb_reserve(skb2, ll_rs);// 起始就是将data和tail都向后移动len个字节 给len字节插入到头部
+		skb_put(skb2, len + hlen); //增加len数据;将数据尾部tail增加 和字节数len增加 从尾部插入
+		skb2->nh.raw = skb2->data; // 将data头字节给 ip层raw
+		skb2->h.raw = skb2->data + hlen;//l4的字节给 l4.raw
 
 		/*
 		 *	Charge the memory for the fragment to any owner
@@ -845,6 +850,8 @@ slow_path:
 		 * left > 0表示被创建的片段不是最后一个片段。
 		 * not_last_frag表示被分片的包，本身是一个片段并且不是最后一个片段。
 		 * 这两种情况下，都需要设置MF标志。
+		 *
+		 * 不分片位（DF）和后继分片（MF）
 		 */
 		if (left > 0 || not_last_frag)
 			iph->frag_off |= htons(IP_MF);
