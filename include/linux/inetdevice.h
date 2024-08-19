@@ -173,7 +173,7 @@ struct in_ifaddr
 	u32			ifa_local;
 	u32			ifa_address;
 	/**
-	 * ifa_mask就是和该地址相配的网络掩码。
+	 * ifa_mask就是和该地址相配的网络掩码。 11111111 00000000 二进制子网掩码
 	 */
 	u32			ifa_mask;
 	/**
@@ -196,7 +196,7 @@ struct in_ifaddr
 	 */
 	unsigned char		ifa_flags;
 	/**
-	 * 构成此网络掩码的数目。
+	 * 构成此网络掩码的数目。 子网掩码的长度; 10.0.0.1/24 表示的是/24
 	 */
 	unsigned char		ifa_prefixlen;
 	char			ifa_label[IFNAMSIZ];

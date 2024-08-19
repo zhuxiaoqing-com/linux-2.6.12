@@ -27,19 +27,19 @@
  * 当内核接收到来自用户空间中一条IPROUTE2命令要求添加或删除一条路由时，内核解析请求并存储到kern_rta结构内.
  */
 struct kern_rta {
-	void		*rta_dst;
-	void		*rta_src;
-	int		*rta_iif;
-	int		*rta_oif;
-	void		*rta_gw;
-	u32		*rta_priority;
-	void		*rta_prefsrc;
-	struct rtattr	*rta_mx;
-	struct rtattr	*rta_mp;
-	unsigned char	*rta_protoinfo;
-	u32		*rta_flow;
-	struct rta_cacheinfo *rta_ci;
-	struct rta_session *rta_sess;
+	void		*rta_dst;  // 指向目标地址的指针，通常是IP地址
+	void		*rta_src;  // 指向源地址的指针，通常是IP地址
+	int		*rta_iif; // 指向输入接口索引的指针（如果路由条目与特定接口相关）
+	int		*rta_oif; // 指向输出接口索引的指针（如果路由条目指定了输出接口）
+	void		*rta_gw;  // 指向网关地址的指针（如果路由条目通过网关路由）
+	u32		*rta_priority; // 指向路由优先级的指针，优先级较高的路由会被优先选择
+	void		*rta_prefsrc; // 指向首选源地址的指针（如果路由条目指定了首选源地址）
+	struct rtattr	*rta_mx;// 指向最大度量的rtattr结构体指针，用于多路径路由
+	struct rtattr	*rta_mp;// 指向度量策略的rtattr结构体指针，用于多路径路由
+	unsigned char	*rta_protoinfo; // 指向协议特定信息的指针，如ICMP重定向信息
+	u32		*rta_flow; // 指向流量标签的指针，用于流量控制或QoS
+	struct rta_cacheinfo *rta_ci; // 指向路由缓存信息的指针，包含如路由使用时间、修改时间等信息
+	struct rta_session *rta_sess; // 指向会话信息的指针，可能包含与路由相关的会话级数据
 };
 
 struct fib_info;
@@ -141,10 +141,23 @@ struct fib_info {
 	 * fib_protocol取值大于RTPROT_STATIC的路由项不是由内核生成（即由用户空间路由协议生成）。
 	 */
 	int			fib_protocol;
-	/**
-	 * 首选源IP地址。
-	 */
-	u32			fib_prefsrc;
+/**
+ * 首选源IP地址。
+ *
+ * 当系统有多个网络接口和IP地址时，fib_prefsrc用于指定在通过特定路由发送数据包时
+ * 应该使用的首选源IP地址。这有助于实现更精细的流量控制和策略路由。
+ *
+ * 例如，如果系统有两个网络接口，分别连接到不同的网络，并且每个接口都有一个IP地址，
+ * 那么管理员可以配置路由表，使得发往特定网络的数据包总是使用特定的源IP地址。
+ *
+ * fib_prefsrc字段通常与路由表项一起存储，并在数据包转发决策过程中被考虑。\
+ * \
+ *
+ *
+ *
+ *
+ */
+    u32			fib_prefsrc;
 	/**
 	 * 路由优先级。值越小则优先级越高。
 	 * 它的值可以用IPROUTE2包中的metric/priority/preference关键字来配置。当没有明确设定时，内核将它的值初始化为缺省值0。

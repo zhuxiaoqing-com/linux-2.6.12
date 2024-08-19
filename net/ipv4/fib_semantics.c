@@ -51,8 +51,8 @@
  * 这个rwlock锁保护所有的fib_info数据结构。
  */
 static DEFINE_RWLOCK(fib_info_lock);
-static struct hlist_head *fib_info_hash;
-static struct hlist_head *fib_info_laddrhash;
+static struct hlist_head *fib_info_hash; // 所有fib_info结构被插入到这个hash表中，用fib_find_info函数来查找该表
+static struct hlist_head *fib_info_laddrhash; // 只有在路由表项有一个首选源地址时，才将fib_info结构插入到这个表中。这个hash表主要是为了方便地删除由于删除了本地配置IP地址而影响的路由
 /**
  * HASH表容量。
  */
@@ -64,7 +64,7 @@ static unsigned int fib_info_cnt;
 
 #define DEVINDEX_HASHBITS 8
 #define DEVINDEX_HASHSIZE (1U << DEVINDEX_HASHBITS)
-static struct hlist_head fib_info_devhash[DEVINDEX_HASHSIZE];
+static struct hlist_head fib_info_devhash[DEVINDEX_HASHSIZE]; //  将该路由项信息中所有的下一跳对象保存到全局哈希表fib_info_devhash中
 
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 
@@ -106,6 +106,22 @@ for (nhsel=0; nhsel < 1; nhsel++)
 #define endfor_nexthops(fi) }
 
 
+/**
+ *
+对于路由表项的类型，它一定程度上决定了数据包匹配该路由表项后应该采取的动作。
+路由表项类型	说明
+RTN_UNSPEC	一个未初始化的值
+RTN_UNICAST	该路由是一条到直连或者非直连目的地址的单播路由，添加路由时如果不指定路由类型，那么默认取该值
+RTN_LOCAL	该路由项的目的地址是主机本地地址
+RTN_MULTICAST	该该路由项的目的地址是一个多播地址
+RTN_BROADCAST	该该路由项的目的地址是一个广播地址
+RTN_ANYCAST	IPv4中不使用
+RTN_UNREACHABLE	路由结果是不可达，会给源地址回复主机不可达ICMP报文
+RTN_BLACKHOLE	路由结果是不可达，会悄悄的丢弃数据包，不做任何回应
+RTN_PROHIBIT	路由结果为不可达，会给源地址回复"communication administratively prohibited"类型的ICMP报文
+RTN_THROW	路由结果为不可达，会给源地址回复网络不可达ICMP报文
+rtm_flags: 路由标记，
+ */
 static struct 
 {
 	int	error;
@@ -114,43 +130,43 @@ static struct
         {
 		.error	= 0,
 		.scope	= RT_SCOPE_NOWHERE,
-	},	/* RTN_UNSPEC */
+	},	/* RTN_UNSPEC 一个未初始化的值*/
 	{
 		.error	= 0,
 		.scope	= RT_SCOPE_UNIVERSE,
-	},	/* RTN_UNICAST */
+	},	/* RTN_UNICAST 该路由是一条到直连或者非直连目的地址的单播路由，添加路由时如果不指定路由类型，那么默认取该值 */
 	{
 		.error	= 0,
 		.scope	= RT_SCOPE_HOST,
-	},	/* RTN_LOCAL */
+	},	/* RTN_LOCAL 该路由项的目的地址是主机本地地址*/
 	{
 		.error	= 0,
 		.scope	= RT_SCOPE_LINK,
-	},	/* RTN_BROADCAST */
+	},	/* RTN_BROADCAST 该该路由项的目的地址是一个广播地址*/
 	{
 		.error	= 0,
 		.scope	= RT_SCOPE_LINK,
-	},	/* RTN_ANYCAST */
+	},	/* RTN_ANYCAST IPv4中不使用*/
 	{
 		.error	= 0,
 		.scope	= RT_SCOPE_UNIVERSE,
-	},	/* RTN_MULTICAST */
+	},	/* RTN_MULTICAST 该该路由项的目的地址是一个多播地址*/
 	{
 		.error	= -EINVAL,
 		.scope	= RT_SCOPE_UNIVERSE,
-	},	/* RTN_BLACKHOLE */
+	},	/* RTN_BLACKHOLE 路由结果是不可达，会悄悄的丢弃数据包，不做任何回应*/
 	{
 		.error	= -EHOSTUNREACH,
 		.scope	= RT_SCOPE_UNIVERSE,
-	},	/* RTN_UNREACHABLE */
+	},	/* RTN_UNREACHABLE 路由结果是不可达，会给源地址回复主机不可达ICMP报文*/
 	{
 		.error	= -EACCES,
 		.scope	= RT_SCOPE_UNIVERSE,
-	},	/* RTN_PROHIBIT */
+	},	/* RTN_PROHIBIT 路由结果为不可达，会给源地址回复"communication administratively prohibited"类型的ICMP报文*/
 	{
 		.error	= -EAGAIN,
 		.scope	= RT_SCOPE_UNIVERSE,
-	},	/* RTN_THROW */
+	},	/* RTN_THROW 路由结果为不可达，会给源地址回复网络不可达ICMP报文*/
 	{
 		.error	= -EINVAL,
 		.scope	= RT_SCOPE_NOWHERE,
@@ -197,21 +213,22 @@ void fib_release_info(struct fib_info *fi)
 	write_unlock(&fib_info_lock);
 }
 
+// 对比下一跳
 static __inline__ int nh_comp(const struct fib_info *fi, const struct fib_info *ofi)
 {
 	const struct fib_nh *onh = ofi->fib_nh;
 
 	for_nexthops(fi) {
-		if (nh->nh_oif != onh->nh_oif ||
-		    nh->nh_gw  != onh->nh_gw ||
-		    nh->nh_scope != onh->nh_scope ||
+		if (nh->nh_oif != onh->nh_oif || // egress设备标识。它是利用关键字oif和dev来设置的。
+		    nh->nh_gw  != onh->nh_gw || // 下一跳网关的IP地址，它是利用关键字via来设置的。
+		    nh->nh_scope != onh->nh_scope || // 用于获取下一跳的路由scope。在大多数情况下为RT_SCOPE_LINK。该字段由fib_check_nh来初始化。
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
-		    nh->nh_weight != onh->nh_weight ||
+		    nh->nh_weight != onh->nh_weight || // 下一跳的权值。当用户没有明确配置时被设置为缺省值1。
 #endif
 #ifdef CONFIG_NET_CLS_ROUTE
-		    nh->nh_tclassid != onh->nh_tclassid ||
+		    nh->nh_tclassid != onh->nh_tclassid || // 路由realm
 #endif
-		    ((nh->nh_flags^onh->nh_flags)&~RTNH_F_DEAD))
+		    ((nh->nh_flags^onh->nh_flags)&~RTNH_F_DEAD)) // 下一跳标志
 			return -1;
 		onh++;
 	} endfor_nexthops(fi);
@@ -221,11 +238,11 @@ static __inline__ int nh_comp(const struct fib_info *fi, const struct fib_info *
 static inline unsigned int fib_info_hashfn(const struct fib_info *fi)
 {
 	unsigned int mask = (fib_hash_size - 1);
-	unsigned int val = fi->fib_nhs;
+	unsigned int val = fi->fib_nhs; // 下一跳数量
 
-	val ^= fi->fib_protocol;
-	val ^= fi->fib_prefsrc;
-	val ^= fi->fib_priority;
+	val ^= fi->fib_protocol; // 设置路由的协议
+	val ^= fi->fib_prefsrc; // 首选源IP地址
+	val ^= fi->fib_priority; // 路由优先级。值越小则优先级越高。
 
 	return (val ^ (val >> 7) ^ (val >> 12)) & mask;
 }
@@ -243,13 +260,13 @@ static struct fib_info *fib_find_info(const struct fib_info *nfi)
 	hlist_for_each_entry(fi, node, head, fib_hash) {
 		if (fi->fib_nhs != nfi->fib_nhs)
 			continue;
-		if (nfi->fib_protocol == fi->fib_protocol &&
-		    nfi->fib_prefsrc == fi->fib_prefsrc &&
-		    nfi->fib_priority == fi->fib_priority &&
-		    memcmp(nfi->fib_metrics, fi->fib_metrics,
+		if (nfi->fib_protocol == fi->fib_protocol && // 设置路由的协议
+		    nfi->fib_prefsrc == fi->fib_prefsrc && // 首选源IP地址
+		    nfi->fib_priority == fi->fib_priority && // 路由优先级
+		    memcmp(nfi->fib_metrics, fi->fib_metrics, // 对比 fib_metrics是存储这一组metrics的一个向量
 			   sizeof(fi->fib_metrics)) == 0 &&
 		    ((nfi->fib_flags^fi->fib_flags)&~RTNH_F_DEAD) == 0 &&
-		    (nfi->fib_nhs == 0 || nh_comp(fi, nfi) == 0))
+		    (nfi->fib_nhs == 0 || nh_comp(fi, nfi) == 0)) // 对比下一跳
 			return fi;
 	}
 
@@ -674,21 +691,25 @@ fib_create_info(const struct rtmsg *r, struct kern_rta *rta,
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 	int nhs = 1;
 #else
-	const int nhs = 1;
+	const int nhs = 1; // 不开启多路径路由时，每个路由项默认只有一个下一跳
 #endif
 
+// 检查路由项的type和scope是否设置合理，比如type为RTN_LOCAL，表示路由项目的地址是一个本地地址，
+    // 但是scope却指定为RT_SCOPE_UNIVERSE，显然是矛盾的，注意scope值越大，表示距离本机越远
 	/* Fast check to catch the most weird cases */
+    // rtm_type: 路由项类型
 	if (fib_props[r->rtm_type].scope > r->rtm_scope)
 		goto err_inval;
 
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
+    // // 多路径路由的情况下，路由项可以有多个下一跳地址
 	if (rta->rta_mp) {
 		nhs = fib_count_nexthops(rta->rta_mp);
 		if (nhs == 0)
 			goto err_inval;
 	}
 #endif
-
+    // 对哈希表扩容
 	err = -ENOBUFS;
 	if (fib_info_cnt >= fib_hash_size) {
 		unsigned int new_size = fib_hash_size << 1;
@@ -714,15 +735,15 @@ fib_create_info(const struct rtmsg *r, struct kern_rta *rta,
 		if (!fib_hash_size)
 			goto failure;
 	}
-
+    // 分配fib_info对象和下一跳地址结构，nhs是下一跳个数
 	fi = kmalloc(sizeof(*fi)+nhs*sizeof(struct fib_nh), GFP_KERNEL);
 	if (fi == NULL)
 		goto failure;
-	fib_info_cnt++;
+	fib_info_cnt++; // 累加已分配路由项信息个数
 	memset(fi, 0, sizeof(*fi)+nhs*sizeof(struct fib_nh));
 
 	fi->fib_protocol = r->rtm_protocol;
-
+    // 关联下一跳nh对象和fib_info对象
 	fi->fib_nhs = nhs;
 	change_nexthops(fi) {
 		nh->nh_parent = fi;
@@ -732,6 +753,8 @@ fib_create_info(const struct rtmsg *r, struct kern_rta *rta,
 	if (rta->rta_priority)
 		fi->fib_priority = *rta->rta_priority;
 	if (rta->rta_mx) {
+        // 提取路由项的metric指标 路由项的metric指标是路由算法用以确定到达目的地的最佳路径的计量标准
+        // 路径长度 可靠性 延迟 带宽 负载 通信代价
 		int attrlen = RTA_PAYLOAD(rta->rta_mx);
 		struct rtattr *attr = RTA_DATA(rta->rta_mx);
 
@@ -745,9 +768,10 @@ fib_create_info(const struct rtmsg *r, struct kern_rta *rta,
 			attr = RTA_NEXT(attr, attrlen);
 		}
 	}
+    // 首选IP地址
 	if (rta->rta_prefsrc)
 		memcpy(&fi->fib_prefsrc, rta->rta_prefsrc, 4);
-
+    // 根据是否配置多路径设置下一跳信息
 	if (rta->rta_mp) {
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 		if ((err = fib_get_nhs(fi, rta->rta_mp, r)) != 0)
@@ -763,19 +787,19 @@ fib_create_info(const struct rtmsg *r, struct kern_rta *rta,
 #else
 		goto err_inval;
 #endif
-	} else {
+	} else { // 只有一个下一跳的场景
 		struct fib_nh *nh = fi->fib_nh;
 		if (rta->rta_oif)
-			nh->nh_oif = *rta->rta_oif;
+			nh->nh_oif = *rta->rta_oif; //  nh_oif egress设备标识。它是利用关键字oif和dev来设置的。
 		if (rta->rta_gw)
-			memcpy(&nh->nh_gw, rta->rta_gw, 4);
+			memcpy(&nh->nh_gw, rta->rta_gw, 4); // 下一跳网关的IP地址，它是利用关键字via来设置的。
 #ifdef CONFIG_NET_CLS_ROUTE
 		if (rta->rta_flow)
-			memcpy(&nh->nh_tclassid, rta->rta_flow, 4);
+			memcpy(&nh->nh_tclassid, rta->rta_flow, 4); // 路由realm
 #endif
-		nh->nh_flags = r->rtm_flags;
+		nh->nh_flags = r->rtm_flags; // 下一跳标志。如RTNH_F_DEAD、RTNH_F_ONLINK。
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
-		nh->nh_weight = 1;
+		nh->nh_weight = 1; // 下一跳权重
 #endif
 	}
 
@@ -785,53 +809,65 @@ fib_create_info(const struct rtmsg *r, struct kern_rta *rta,
 		goto link_it;
 	}
 
-	if (r->rtm_scope > RT_SCOPE_HOST)
+	if (r->rtm_scope > RT_SCOPE_HOST) // 配置目的地比本机还近的路由项是没有意义的
 		goto err_inval;
-
+    // 检查下一跳配置信息的有效性
 	if (r->rtm_scope == RT_SCOPE_HOST) {
+        // 配置的是到达本机的路由，只能有一个下一跳，并且网络设备要存在
 		struct fib_nh *nh = fi->fib_nh;
 
 		/* Local address is added. */
 		if (nhs != 1 || nh->nh_gw)
 			goto err_inval;
-		nh->nh_scope = RT_SCOPE_NOWHERE;
-		nh->nh_dev = dev_get_by_index(fi->fib_nh->nh_oif);
+		nh->nh_scope = RT_SCOPE_NOWHERE; // 修改scope RT_SCOPE_NOWHERE：非法scope。它的字面含义是路由项不通往任何地方，这基本上就意味着没有到达目的地的路由。
+		nh->nh_dev = dev_get_by_index(fi->fib_nh->nh_oif); // 检查出口网络设备是否存在
 		err = -ENODEV;
 		if (nh->nh_dev == NULL)
 			goto failure;
-	} else {
+	} else { // 使用fib_check_nh()函数检查到达其它地址的下一跳是否有效
 		change_nexthops(fi) {
 			if ((err = fib_check_nh(r, fi, nh)) != 0)
 				goto failure;
 		} endfor_nexthops(fi)
 	}
-
+    // 检查优选源IP地址的有效性
 	if (fi->fib_prefsrc) {
+        // 对于目的地址非本机地址的路由，其源IP地址当然也不能只是仅主机范围内能够使用的IP地址
+        /*
+         * 路由的类型（r->rtm_type）是否不是本地路由（RTN_LOCAL）
+         *目标地址（rta->rta_dst）是否为空
+         * 首选源IP地址与目标地址不相同
+         * */
 		if (r->rtm_type != RTN_LOCAL || rta->rta_dst == NULL ||
 		    memcmp(&fi->fib_prefsrc, rta->rta_dst, 4))
-			if (inet_addr_type(fi->fib_prefsrc) != RTN_LOCAL)
+            // 这里应该判断的是IP地址必须的是本地地址才行 不然return
+			if (inet_addr_type(fi->fib_prefsrc) != RTN_LOCAL) // 优选IP地址不是本地地址
 				goto err_inval;
 	}
 
 link_it:
+    // 查找是否已经存在符合条件的路由项信息对象可以复用
 	if ((ofi = fib_find_info(fi)) != NULL) {
+        // 可以复用，增加已有路由项信息对象引用，释放新建的路由项信息对象，然后返回
 		fi->fib_dead = 1;
 		free_fib_info(fi);
 		ofi->fib_treeref++;
 		return ofi;
 	}
-
+// 下面的逻辑对应新增一个路由项信息的场景
 	fi->fib_treeref++;
 	atomic_inc(&fi->fib_clntref);
 	write_lock(&fib_info_lock);
+    // 将新建的路由项信息对象加入全局的 fib_info_hash 哈希表
 	hlist_add_head(&fi->fib_hash,
 		       &fib_info_hash[fib_info_hashfn(fi)]);
-	if (fi->fib_prefsrc) {
+	if (fi->fib_prefsrc) {// 若指定了首选源IP地址，也将新建的路由项信息对象加入全局的fib_laddr_hashfn哈希表
 		struct hlist_head *head;
 
 		head = &fib_info_laddrhash[fib_laddr_hashfn(fi->fib_prefsrc)];
 		hlist_add_head(&fi->fib_lhash, head);
 	}
+    // 将该路由项信息中所有的下一跳对象保存到全局哈希表fib_info_devhash中
 	change_nexthops(fi) {
 		struct hlist_head *head;
 		unsigned int hash;
@@ -1197,50 +1233,75 @@ fib_convert_rtentry(int cmd, struct nlmsghdr *nl, struct rtmsg *rtm,
  *				1：一个设备已经被关闭。
  *				2：一个设备已经被注销
  * 返回标记为dead的fib_info数量。
+ *
+ *  当force为0时，处理函数fib_sync_down就删除所有合法的路由表项，除了通向本地配置地址的路由表项（即路由项scope为RT_SCOPE_HOST）.
+ * 当force为1或者2时，处理函数删除所有合法的路由表项，而不管路由scope
+
+ return 打上死亡标记的fib_info数量
  */
 int fib_sync_down(u32 local, struct net_device *dev, int force)
 {
 	int ret = 0;
 	int scope = RT_SCOPE_NOWHERE;
-	
+
+    //如果force参数为非0，那么将scope设置为一个不可能的值（-1），这样在下面处理时就会强制设置无效标记
 	if (force)
 		scope = -1;
 
-	if (local && fib_info_laddrhash) {
+    //static struct hlist_head *fib_info_laddrhash; // 只有在路由表项有一个首选源地址时，才将fib_info结构插入到这个表中。这个hash表主要是为了方便地删除由于删除了本地配置IP地址而影响的路由
+
+    // 遍历全局的 首选优先级本地地址;
+    if (local && fib_info_laddrhash) {
 		unsigned int hash = fib_laddr_hashfn(local);
 		struct hlist_head *head = &fib_info_laddrhash[hash];
 		struct hlist_node *node;
-		struct fib_info *fi;
+		struct fib_info *fi; // 共享数据
 
+        /**
+     #define hlist_for_each_entry(tpos, pos, head, member)			 \
+	for (pos = (head)->first;					 \
+	     pos && ({ prefetch(pos->next); 1;}) &&			 \
+		({ tpos = hlist_entry(pos, typeof(*tpos), member); 1;}); \
+	     pos = pos->next)
+
+         */
 		hlist_for_each_entry(fi, node, head, fib_lhash) {
+            // fi->fib_prefsrc:首选源IP地址
 			if (fi->fib_prefsrc == local) {
-				fi->fib_flags |= RTNH_F_DEAD;
+				fi->fib_flags |= RTNH_F_DEAD; // 将fib_info打上死亡的标记
 				ret++;
 			}
 		}
 	}
 
+    // static struct hlist_head *fib_info_hash; // 所有fib_info结构被插入到这个hash表中，用fib_find_info函数来查找该表
 	if (dev) {
 		struct fib_info *prev_fi = NULL;
+        //根据网络设备索引，可以在fib_info_devhash中找到所有对应的fib_nh结构
 		unsigned int hash = fib_devindex_hashfn(dev->ifindex);
 		struct hlist_head *head = &fib_info_devhash[hash];
 		struct hlist_node *node;
-		struct fib_nh *nh;
+		struct fib_nh *nh; // 下一跳。
 
+        //对每个fib_nh对象，通过nh_parent找到其fib_info对象，然后遍历该fib_info下所有的fib_nh对象
 		hlist_for_each_entry(nh, node, head, nh_hash) {
-			struct fib_info *fi = nh->nh_parent;
+			struct fib_info *fi = nh->nh_parent; // 不同路由表项之间可以共享一些参数，这些参数被存储在fib_info数据结构内。
 			int dead;
 
 			BUG_ON(!fi->fib_nhs);
+            //cond1：很好理解，只处理和dev相关的路由项；
+            //cond2：相同的网络设备，但是不同的fib_info对象，每个fib_nh都是和fib_info一起分配的，
+            //		 这种情况下为什么不需要重复处理fib_info？？？
 			if (nh->nh_dev != dev || fi == prev_fi)
 				continue;
 			prev_fi = fi;
 			dead = 0;
+            //遍历同一个fib_info下面所有的fib_nh，统计dead个数并且进行失效标记
 			change_nexthops(fi) {
 				if (nh->nh_flags&RTNH_F_DEAD)
 					dead++;
 				else if (nh->nh_dev == dev &&
-					 nh->nh_scope != scope) {
+					 nh->nh_scope != scope) { // scope=-1 就所有的下一跳都失效;只要是删除dev scope都=-1
 					nh->nh_flags |= RTNH_F_DEAD;
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 					spin_lock_bh(&fib_multipath_lock);
@@ -1251,19 +1312,22 @@ int fib_sync_down(u32 local, struct net_device *dev, int force)
 					dead++;
 				}
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
+                //当force为2时，如果一条多路径路由的下一跳中至少有一个使用了输入参数dev,处理函数就删除该多路径路由项。
+                //当force为0或1时，只有一条多路径路由的所有下一跳都为dead时，处理函数才删除该路由项
 				if (force > 1 && nh->nh_dev == dev) {
 					dead = fi->fib_nhs;
 					break;
 				}
 #endif
 			} endfor_nexthops(fi)
+            //如果该fib_info下面所有的fib_nh都已经失效了，那么fib_info也标记为失效
 			if (dead == fi->fib_nhs) {
 				fi->fib_flags |= RTNH_F_DEAD;
 				ret++;
 			}
 		}
 	}
-
+//返回值ret表示本次清除了多少个fib_info实例
 	return ret;
 }
 

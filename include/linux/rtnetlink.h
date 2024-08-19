@@ -133,18 +133,85 @@ struct rtattr
 
 struct rtmsg
 {
-	unsigned char		rtm_family;
+	unsigned char		rtm_family; // 路由项所属协议族，如AF_INET、AF_INET6
+    // 路由项目的地址掩码长度，特别注意是掩码长度，和属性中的RTA_DST配合表示路由项的目的网络
 	unsigned char		rtm_dst_len;
-	unsigned char		rtm_src_len;
-	unsigned char		rtm_tos;
-
+	unsigned char		rtm_src_len; // 源地址掩码长度
+	unsigned char		rtm_tos; // 路由项的服务质量，对应IP首部的服务字段
+    // 路由项所述路由表ID，由于只有1个字节，所以取值最大为255，因此用户态能够配置256个路由表，
+    // 但是内核实际上并不是只能保存256个路由表，内核对此是没有限制的；
 	unsigned char		rtm_table;	/* Routing table id */
-	unsigned char		rtm_protocol;	/* Routing protocol; see below	*/
-	unsigned char		rtm_scope;	/* See below */	
-	unsigned char		rtm_type;	/* See below	*/
+	unsigned char		rtm_protocol;	/* Routing protocol; see below	*/ // 路由协议，含义见下方
+	unsigned char		rtm_scope;	/* See below */	 // 路由项的作用域，含义见下方
+	unsigned char		rtm_type;	/* See below	*/ // 路由项类型，含义见下方
 
 	unsigned		rtm_flags;
 };
+
+/**
+ * 对于路由表ID，内核有如下规划，从表ID的定义可以看出，当支持策略路由时（多路由表），用户态程序能够新建的表的ID范围为1~252。
+路由表ID	值	说明
+RT_TABLE_UNSPEC	0	未知，当操作该路由表时，内核默认会操作main表
+RT_TABLE_DEFAULT	253	default表，用于策略路由的默认路由表
+RT_TABLE_MAIN	254	main表，主路由表，不指定具体要操作的表时就是main表
+RT_TABLE_LOCAL	255	local表，该表维护了本机IP地址相关的路由，由内核自己维护，用户态无法操作
+————————————————
+
+ 对于路由协议，表示的是路由项是如何产生的，可取的值如下，其中常见的是RTPROT_KERNEL和RTPROT_STAIC。
+路由协议	说明
+RTPROT_UNSPEC	未知
+RTPROT_REDIRECT	该路由项是通过ICMP重定向消息添加的
+RTPROT_KERNEL	该路由项是由内核自己添加的，local表的路由大多数属于这一类
+RTPROT_BOOTUP	该路由项是在启动时通过boot协议添加的
+RTPROT_STAIC	该路由项是由管理员静态添加的，用户态配置的路由属于这一类
+
+
+对于路由项的作用域，表示的是本机距离该路由项表示的目的地址的距离。如下，值(0, 200)之间的数字是可以由管理员自己配置的。值越大，距离本机越近。所以叫它作用域其实是不利于理解的。
+路由作用域	值	说明
+RT_SCOPE_UNIVERSE	0	表示目的地和本机距离超过了1跳
+RT_SCOPE_SITE	200
+RT_SCOPE_LINK	253	表示目的地位于和本机直接相连的网络，如同一局域网内的其它主机地址
+RT_SCOPE_HOST	254	表示目的地是本地地址
+RT_SCOPE_NOWHERE	255	表示目的地不存在，这是个保留值 配置了该值的意思是该路由表项通向本地配置地址
+
+
+对于路由表项的类型，它一定程度上决定了数据包匹配该路由表项后应该采取的动作。
+路由表项类型	说明
+RTN_UNSPEC	一个未初始化的值
+RTN_LOCAL	该路由项的目的地址是主机本地地址
+RTN_UNICAST	该路由是一条到直连或者非直连目的地址的单播路由，添加路由时如果不指定路由类型，那么默认取该值
+RTN_MULTICAST	该该路由项的目的地址是一个多播地址
+RTN_BROADCAST	该该路由项的目的地址是一个广播地址
+RTN_ANYCAST	IPv4中不使用
+RTN_UNREACHABLE	路由结果是不可达，会给源地址回复主机不可达ICMP报文
+RTN_BLACKHOLE	路由结果是不可达，会悄悄的丢弃数据包，不做任何回应
+RTN_PROHIBIT	路由结果为不可达，会给源地址回复"communication administratively prohibited"类型的ICMP报文
+RTN_THROW	路由结果为不可达，会给源地址回复网络不可达ICMP报文
+rtm_flags: 路由标记，
+
+
+Netlink消息属性
+netlink消息中，可以配置如下属性，某些属性和rtmsg中的字段是有重复的，当重复时，以属性为准，不过用户态配置程序也不应该为二者指定不一样的值。
+属性	说明
+RTA_UNSPEC	忽略，无意义的属性
+RTA_DST	该路由项的目的地址
+RTA_SRC	该路由项的源地址
+RTA_IIF	该该路由项的输入网络设备索引
+RTA_OIF	该该路由项的输出网络设备索引
+RTA_GATEWAY	该该路由项的网关地址
+RTA_PRIORITY	该该路由项的优先级
+RTA_PREFSRC	该该路由项的首选源地址
+RTA_METRICS	该该路由项和协议有关的度量值，如RTT等
+RTA_MULTPATH	多路径路由下有意义，即该路由项的下一跳地址
+RTA_PROTOINFO	基于策略路由的防火墙信息
+RTA_FLOW	基于策略路由的分类标签
+RTA_CACHEINFO	缓存的路由信息
+————————————————
+
+                            版权声明：本文为博主原创文章，遵循 CC 4.0 BY-SA 版权协议，转载请附上原文出处链接和本声明。
+
+原文链接：https://blog.csdn.net/xiaoyu_750516366/article/details/83155585
+ */
 
 /* rtm_type */
 
@@ -237,12 +304,12 @@ enum
 
 enum rt_scope_t
 {
-	RT_SCOPE_UNIVERSE=0,
+	RT_SCOPE_UNIVERSE=0, // broadest scope 所有通往远程非直连目的地的路由表项
 /* User defined values  */
 	RT_SCOPE_SITE=200,
-	RT_SCOPE_LINK=253,
-	RT_SCOPE_HOST=254,
-	RT_SCOPE_NOWHERE=255
+	RT_SCOPE_LINK=253, //目的地为本地网络地址和子网广播地址的路由表项
+	RT_SCOPE_HOST=254, // 为本地接口配置IP地址是自动创建的路由表项
+	RT_SCOPE_NOWHERE=255 // 非法scope 路由项不通网任何地方
 };
 
 /* rtm_flags */

@@ -60,7 +60,7 @@ struct fib_node {
 	 */
 	struct hlist_node	fn_hash;
 	/**
-	 * 同一网段内的所有路由项。
+	 * 同一网段内的所有路由项。 到达同一目的网段但诸如TOS等参数不同的路由表项是通过fib_alias实例来区分的。
 	 * 每个fib_node结构与包含一个或多个fib_alias结构的链表相关联。fn_alias指针指向该链表的头部。
 	 */
 	struct list_head	fn_alias;
@@ -80,6 +80,7 @@ struct fn_zone {
 	/**
 	 * 将活动zones链接在一起的指针。
 	 * 该链表的头部由fn_zone_list来跟踪，fn_zone_list是fn_hash数据结构的一个字段。
+	 * 比如自己是4,那next就是3 和fn_zone_list相辅相成; fn_zone_list是最后一个不为空的;然后通过fz_next从尾部遍历到头部
 	 */
 	struct fn_zone		*fz_next;	/* Next not empty zone	*/
 	/**
@@ -125,7 +126,7 @@ struct fn_zone {
  */
 struct fn_hash {
 	struct fn_zone	*fn_zones[33];
-	struct fn_zone	*fn_zone_list;
+	struct fn_zone	*fn_zone_list;// 最后一个不为空的fn_zones
 };
 
 static inline u32 fn_hash(u32 key, struct fn_zone *fz)
@@ -276,12 +277,14 @@ fn_new_zone(struct fn_hash *table, int z)
 	fz->fz_order = z;
 	fz->fz_mask = inet_make_mask(z);
 
+    //  第一个不为空的fn_zone; 比如 2,4,5 有数据;fn_zone_list=2,添加了一个1的话那fn_zone就是1
+    // i = 第一个不为空的下标
 	/* Find the first not empty zone with more specific mask */
 	for (i=z+1; i<=32; i++)
 		if (table->fn_zones[i])
 			break;
 	write_lock_bh(&fib_hash_lock);
-	if (i>32) {
+	if (i>32) {// 找不到不为空的在fz后面
 		/* No more specific masks, we are the first. */
 		fz->fz_next = table->fn_zone_list;
 		table->fn_zone_list = fz;
@@ -469,50 +472,81 @@ static struct fib_node *fib_find_node(struct fn_zone *fz, u32 key)
 
 /**
  * 添加路由表项
- */
+ * @param tb 路由表 指向一个路由表（Forwarding Information Base table）的指针。这个表存储了路由条目，用于决定数据包的转发路径。
+ * @param r 路由项数据 指向一个路由消息（route message）的指针，这个结构体包含了路由的基本信息，如目标地址、网关、子网掩码等。
+ * @param rta 当内核接收到来自用户空间中一条IPROUTE2命令要求添加或删除一条路由时，内核解析请求并存储到kern_rta结构内.
+ * 指向路由属性（route attributes）的指针，这个结构体通常包含了一些额外的路由信息，如路由的度量值、网络接口索引等。
+ * @param
+ * @param fn_hash 该结构内包含指向33个fn_zone链表的头指针，
+ * @param fib_node 一条路由表项
+ * @param fib_alias  到达同一目的网段但诸如TOS等参数不同的路由表项是通过fib_alias实例来区分的。
+ * @param fn_zone 一个zone表示网络掩码长度相同的一组路由表项。
+ * @param fib_info  该实例存储着如何处理与该路由相匹配报文的信息。
+ *
+ *
+ *
+ NLM_F_REPLACE	0x100	Override existing		        已经存在则替换
+ NLM_F_EXCL	0x200	    Do not touch, if it exists	    已经存在,则不执行任何操作  不存在创建
+ NLM_F_CREATE	0x400	Create, if it does not exist     不存在 创建,存在就失败
+ NLM_F_APPEND	0x800	Add to end of list		        应该将新对象添加到列表的末尾，而不是尝试替换或更新现有对象。这在处理列表或集合时特别有用，
+
+ ->在fib_table里面添加zone，在zone里面添加fib_node，在fib_node里面添加fib_info和fib_alias;
+*/
 static int
 fn_hash_insert(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 	       struct nlmsghdr *n, struct netlink_skb_parms *req)
 {
 	struct fn_hash *table = (struct fn_hash *) tb->tb_data;
-	struct fib_node *new_f, *f;
-	struct fib_alias *fa, *new_fa;
-	struct fn_zone *fz;
-	struct fib_info *fi;
-	int z = r->rtm_dst_len;
-	int type = r->rtm_type;
-	u8 tos = r->rtm_tos;
+	struct fib_node *new_f, *f; // 一条路由表项
+	struct fib_alias *fa, *new_fa; //目的地址一样 但是TOS等参数不一样
+	struct fn_zone *fz; // 网络掩码相同的fib_node集合
+	struct fib_info *fi; // 不同路由表项的共享数据
+	int z = r->rtm_dst_len; // 目的地址掩码长度
+	int type = r->rtm_type; // 路由项类型 对于路由表项的类型，它一定程度上决定了数据包匹配该路由表项后应该采取的动作。
+	u8 tos = r->rtm_tos; // 路由项的服务质量，对应IP首部的服务字段
 	u32 key;
 	int err;
 
 	if (z > 32)
 		return -EINVAL;
 	fz = table->fn_zones[z];
+    /// 添加的是该路由区的第一条路由，先创建路由区，目的地址子网掩码长度作为第二个入参
 	if (!fz && !(fz = fn_new_zone(table, z)))
 		return -ENOBUFS;
 
-	key = 0;
-	if (rta->rta_dst) {
+    // 计算路由结点在路由区哈希表中的索引key，计算的输入就是路由结点代表的目的网络地址
+	key = 0; // 该子网掩码下的ip地址 10.0.0.3/24
+	if (rta->rta_dst) {// 有目标IP地址
 		u32 dst;
 		memcpy(&dst, rta->rta_dst, 4);
+        // 路由项中，所有的目的地址都应该只有网络号，主机号都应该为0（对于主机路由项，
+        // 子网掩码长度为32，没有主机号，所以下面条件也成立）
+        // 和网络掩码的取反 进行& 如果不为0 就return; 就是应该只有网络号才正确
 		if (dst & ~FZ_MASK(fz))
 			return -EINVAL;
+        //dst & FZ_MASK(fz); key 应该是=dst的 因为有前面的dst & ~FZ_MASK(fz)判断;
+        // fz_key应该是获取网络掩码的
 		key = fz_key(dst, fz);
 	}
 
+    // 根据路由配置信息查询或者新建fib_info对象
 	if  ((fi = fib_create_info(r, rta, n, &err)) == NULL)
 		return err;
 
+// 如果zone中路由项太多了会导致查找性能降低，此时尝试扩展zone的哈希表
 	if (fz->fz_nent > (fz->fz_divisor<<1) &&
 	    fz->fz_divisor < FZ_MAX_DIVISOR &&
 	    (z==32 || (1<<z) > fz->fz_divisor))
 		fn_rehash_zone(fz);
 
+    // 根据网络号key寻找对应的node，如果node不存在，那么alias必然也不存在，
+    // 否则根据tos和优先级寻找匹配的alias
 	f = fib_find_node(fz, key);
 
 	if (!f)
 		fa = NULL;
 	else
+        //返回第一个  fa->fa_info->fib_priority >= prio || fa->fa_tos < tos
 		fa = fib_find_alias(&f->fn_alias, tos, fi->fib_priority);
 
 	/* Now fa, if non-NULL, points to the first fib alias
@@ -525,19 +559,19 @@ fn_hash_insert(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 	 * If f is NULL, no fib node matched the destination key
 	 * and we need to allocate a new one of those as well.
 	 */
-
+// 如注释所述，路由项的目的地址网络号、tos、优先级三个字段决定了是否是同一个fib_alias
 	if (fa && fa->fa_tos == tos &&
 	    fa->fa_info->fib_priority == fi->fib_priority) {
 		struct fib_alias *fa_orig;
 
 		err = -EEXIST;
-		if (n->nlmsg_flags & NLM_F_EXCL)
+		if (n->nlmsg_flags & NLM_F_EXCL)// 有相同路由项，但是参数指定了不能替换已有项
 			goto out;
-
+// 插入的路由项和已有路由项完全相同，并且指定了替换标记，那么替换旧的路由项，完成插入过程
 		if (n->nlmsg_flags & NLM_F_REPLACE) {
 			struct fib_info *fi_drop;
 			u8 state;
-
+            //直接吧 旧的fib_alias数据给替换掉
 			write_lock_bh(&fib_hash_lock);
 			fi_drop = fa->fa_info;
 			fa->fa_info = fi;
@@ -549,7 +583,7 @@ fn_hash_insert(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 
 			fib_release_info(fi_drop);
 			if (state & FA_S_ACCESSED)
-				rt_cache_flush(-1);
+				rt_cache_flush(-1); // 刷新缓存
 			return 0;
 		}
 
@@ -557,23 +591,28 @@ fn_hash_insert(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 		 * uses the same scope, type, and nexthop
 		 * information.
 		 */
+        // 如果找到一个完全匹配的使用相同的作用域、类型和下一跳信息。
 		fa_orig = fa;
 		fa = list_entry(fa->fa_list.prev, struct fib_alias, fa_list);
 		list_for_each_entry_continue(fa, &f->fn_alias, fa_list) {
-			if (fa->fa_tos != tos)
+			if (fa->fa_tos != tos) // 路由的服务类型（TOS）比特位字段。
 				break;
-			if (fa->fa_info->fib_priority != fi->fib_priority)
+			if (fa->fa_info->fib_priority != fi->fib_priority) // 路由项共享数据优先级
 				break;
-			if (fa->fa_type == type &&
-			    fa->fa_scope == r->rtm_scope &&
-			    fa->fa_info == fi)
+			if (fa->fa_type == type && // 路由类型。它间接定义了当路由查找匹配时应采取的动作。
+			    fa->fa_scope == r->rtm_scope && // 路由的scope
+			    fa->fa_info == fi) // 共享数据用同一个
 				goto out;
 		}
+        // fa现在是第一个不符合条件的fib_alias 如果没有标识 NLM_F_APPEND,则将其赋值为之前找的第一个的fib_alias
+        // NLM_F_APPEND是一个与网络管理消息（netlink消息）相关的标志，它指示如果消息指定的项已存在，则不应替换现有项，而是应该在其后追加。
 		if (!(n->nlmsg_flags & NLM_F_APPEND))
 			fa = fa_orig;
 	}
 
 	err = -ENOENT;
+    // 对象不存在，则应该创建它。如果对象已经存在，并且没有设置NLM_F_REPLACE标志，则操作可能会失败或忽略
+    // 走到这里 就肯定是要创建新的 fib_alias;不需要创建的话在 list_for_each_entry_continue(fa, &f->fn_alias, fa_list) 这里已经找到合法的并且返回了
 	if (!(n->nlmsg_flags&NLM_F_CREATE))
 		goto out;
 
@@ -584,6 +623,7 @@ fn_hash_insert(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 
 	new_f = NULL;
 	if (!f) {
+        // 路由节点也不存在，新建路由节点
 		new_f = kmem_cache_alloc(fn_hash_kmem, SLAB_KERNEL);
 		if (new_f == NULL)
 			goto out_free_new_fa;
@@ -593,7 +633,8 @@ fn_hash_insert(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 		new_f->fn_key = key;
 		f = new_f;
 	}
-
+    // 为路由别名赋值，第一条路由会直接使用路由结点中内嵌的路由别名fn_embedded_alias，
+    // 后续其它路由项会分配新的路由别名
 	new_fa->fa_info = fi;
 	new_fa->fa_tos = tos;
 	new_fa->fa_type = type;
@@ -605,15 +646,16 @@ fn_hash_insert(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 	 */
 
 	write_lock_bh(&fib_hash_lock);
-	if (new_f)
+	if (new_f)    // 将新建的路由结点插入路由区中 插入到 fn_zone
 		fib_insert_node(fz, new_f);
+    // 将新的路由别名插入路由结点的链表中 有fa就连接在fa前面,没有fa就直接再f的前面
 	list_add_tail(&new_fa->fa_list,
 		 (fa ? &fa->fa_list : &f->fn_alias));
 	write_unlock_bh(&fib_hash_lock);
 
-	if (new_f)
+	if (new_f) // 累加路由区中的路由项计数器
 		fz->fz_nent++;
-	rt_cache_flush(-1);
+	rt_cache_flush(-1);// 刷新路由缓存
 
 	rtmsg_fib(RTM_NEWROUTE, key, new_fa, z, tb->tb_id, n, req);
 	return 0;
@@ -705,6 +747,7 @@ fn_hash_delete(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 		kill_fn = 0;
 		write_lock_bh(&fib_hash_lock);
 		list_del(&fa->fa_list);
+        // fn_alias 为空的话 就吧 fib_node也删除
 		if (list_empty(&f->fn_alias)) {
 			hlist_del(&f->fn_hash);
 			kill_fn = 1;
@@ -727,34 +770,41 @@ fn_hash_delete(struct fib_table *tb, struct rtmsg *r, struct kern_rta *rta,
 	return -ESRCH;
 }
 
+// 该函数用于将某个路由表中所有设置了无效标记的路由项清除。
 static int fn_flush_list(struct fn_zone *fz, int idx)
 {
 	struct hlist_head *head = &fz->fz_hash[idx];
 	struct hlist_node *node, *n;
 	struct fib_node *f;
 	int found = 0;
-
+    //遍历路由区的指定冲突链，该冲突链上是一个个的fib_node对象    fib_node：内核路由项中每一个唯一的目的网络对应一个fib_node实例
 	hlist_for_each_entry_safe(f, node, n, head, fn_hash) {
+        // 到达同一目的网段但诸如TOS等参数不同的路由表项是通过fib_alias实例来区分的。
 		struct fib_alias *fa, *fa_node;
+        //kiff_f用于标记是否需要清楚fib_node，当该对象下所有的fib_alias对象都清除了，那么该对象也就没有存在的必要了
 		int kill_f;
 
 		kill_f = 0;
+        ////对于每个fib_node对象，遍历其fib_alias对象列表
 		list_for_each_entry_safe(fa, fa_node, &f->fn_alias, fa_list) {
 			struct fib_info *fi = fa->fa_info;
-
+            //fib_info对象设置了无效标记，意味着对应的fib_alias也无效了
 			if (fi && (fi->fib_flags&RTNH_F_DEAD)) {
 				write_lock_bh(&fib_hash_lock);
+                //将fib_alias对象从fib_node中删除
 				list_del(&fa->fa_list);
+                //删除后，如果fib_node的fib_alias链表变为空，那么就可以将fib_node也移除了，并且设置kill_f标记
 				if (list_empty(&f->fn_alias)) {
 					hlist_del(&f->fn_hash);
 					kill_f = 1;
 				}
 				write_unlock_bh(&fib_hash_lock);
-
+                //释放fib_alias对象内存
 				fn_free_alias(fa);
 				found++;
 			}
 		}
+        //释放fib_node对象内存
 		if (kill_f) {
 			fn_free_node(f);
 			fz->fz_nent--;
@@ -772,6 +822,7 @@ static int fn_hash_flush(struct fib_table *tb)
 	for (fz = table->fn_zone_list; fz; fz = fz->fz_next) {
 		int i;
 
+        // 对于每个路由区，调用fn_flush_list()刷新
 		for (i = fz->fz_divisor - 1; i >= 0; i--)
 			found += fn_flush_list(fz, i);
 	}

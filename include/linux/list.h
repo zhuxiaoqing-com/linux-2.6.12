@@ -83,7 +83,7 @@ static inline void list_add(struct list_head *new, struct list_head *head)
  * This is useful for implementing queues.
  */
 /**
- * 把元素插到特定元素之前。
+ * 把元素插到特定元素之前。 从链表尾处向前添加节点的接口
  */
 static inline void list_add_tail(struct list_head *new, struct list_head *head)
 {

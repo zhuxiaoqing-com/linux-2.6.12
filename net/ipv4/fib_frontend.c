@@ -91,7 +91,7 @@ struct fib_table *__fib_new_table(int id)
 static void fib_flush(void)
 {
 	int flushed = 0;
-#ifdef CONFIG_IP_MULTIPLE_TABLES
+#ifdef CONFIG_IP_MULTIPLE_TABLES // 允许内核支持多个路由表
 	struct fib_table *tb;
 	int id;
 
@@ -101,6 +101,7 @@ static void fib_flush(void)
 		flushed += tb->tb_flush(tb);
 	}
 #else /* CONFIG_IP_MULTIPLE_TABLES */
+    // tb_flush 调用的是 fn_hash_flush
 	flushed += ip_fib_main_table->tb_flush(ip_fib_main_table);
 	flushed += ip_fib_local_table->tb_flush(ip_fib_local_table);
 #endif /* CONFIG_IP_MULTIPLE_TABLES */
@@ -145,8 +146,10 @@ unsigned inet_addr_type(u32 addr)
 	struct fib_result	res;
 	unsigned ret = RTN_BROADCAST;
 
+    // 是否是无效和 广播地址
 	if (ZERONET(addr) || BADCLASS(addr))
 		return RTN_BROADCAST;
+    // 是否是多播地址
 	if (MULTICAST(addr))
 		return RTN_MULTICAST;
 
@@ -156,6 +159,7 @@ unsigned inet_addr_type(u32 addr)
 	
 	if (ip_fib_local_table) {
 		ret = RTN_UNICAST;
+        // 本地local路由表是否能查询到该地址;查询到了就是地址,否则就是网络地址
 		if (!ip_fib_local_table->tb_lookup(ip_fib_local_table,
 						   &fl, &res)) {
 			ret = res.type;
@@ -383,6 +387,15 @@ int inet_dump_fib(struct sk_buff *skb, struct netlink_callback *cb)
    can be not configured, so that we feed it directly
    to fib engine. It is legal, because all events occur
    only when netlink is already locked.
+   准备和提供内核内部路由请求。
+实际上，它应该是netlink消息，但是:-(netlink
+可以不配置，让我们直接喂它吗
+fib引擎。它是合法的，因为所有的事件都会发生
+只有当netlink已经被锁定时。
+
+ 构造协议请求 tb_insert或者tb_delete
+
+
  */
 
 static void fib_magic(int cmd, int type, u32 dst, int dst_len, struct in_ifaddr *ifa)
@@ -429,6 +442,17 @@ static void fib_magic(int cmd, int type, u32 dst, int dst_len, struct in_ifaddr 
 
 /**
  * 当配置一个新IP时，处理路由相关的事件。
+ *
+ * 通过 10.0.1.1/24来举例子
+ *
+ * 到地址 10.0.1.1/32的路由  就是到特定主机地址的路由
+ * 到网络地址 10.0.1.0/24的路由  这是从IP地址和其子网掩码导出的路由。在我们局的例子中，为10.0.1.1和255.255.255.0进行运算的结果。
+ * 到广播地址10.0.1.255/32和10.0.1.0/32的路由.这代表了协议规范要求和实情况之间的一个这种方案。
+ *
+ * 用户还可以配置一个特定的广播地址。
+ *
+ * 具体看图  fib_add_ifaddr.jpg
+ *
  */
 static void fib_add_ifaddr(struct in_ifaddr *ifa)
 {
@@ -456,6 +480,8 @@ static void fib_add_ifaddr(struct in_ifaddr *ifa)
 	/**
 	 * 添加到IP地址的本地路由。
 	 * 即使此时设备没有使能，也可以安全的添加本地地址路由，因为即使后面设备使能后，添加本地地址也不会成功，不会造成重复。
+RTM_NEWROUTE 新路由
+	 RTN_LOCAL 是否是本地地址
 	 */
 	fib_magic(RTM_NEWROUTE, RTN_LOCAL, addr, 32, prim);
 
@@ -463,7 +489,7 @@ static void fib_add_ifaddr(struct in_ifaddr *ifa)
 	 * 当设备没有使能时，其上的广播地址、网络地址都不能使用，因此在此可以退出。
 	 * 当设备使能后，再添加它们的广播地址、网络地址。
 	 */
-	if (!(dev->flags&IFF_UP))
+	if (!(dev->flags&IFF_UP))//  IFF_UP 是 Linux 网络接口的一个标志位，它代表了网络接口是否已启用或处于活动状态。
 		return;
 
 	/* Add broadcast address, if it is explicitly assigned. */
@@ -476,12 +502,17 @@ static void fib_add_ifaddr(struct in_ifaddr *ifa)
 		 */
 		fib_magic(RTM_NEWROUTE, RTN_BROADCAST, ifa->ifa_broadcast, 32, prim);
 
+        //ZERONET表示0.x.x.x/8地址，大部分情况下不是合法地址。 表示高8位是否为0
+        // (prefix != addr || ifa->ifa_prefixlen < 32)：这个条件确保prefix不等于接口地址（addr），或者ifa的前缀长度小于32位。
+        // 这可能是因为当prefix等于addr且前缀长度为32时，它表示一个单播地址，而不是一个网络前缀。
 	if (!ZERONET(prefix) && !(ifa->ifa_flags&IFA_F_SECONDARY) && /* 第二IP地址不需要到网络地址的路由，也不需要到导出的广播地址的路由：相关的主地址配置时已经添加了这些路由项。 */
 	    (prefix != addr || ifa->ifa_prefixlen < 32)) {/* 当prefixlen为32时，在子网内只有一个有效地址，所以不需要导出的广播路由或网络路由。 */
 		/**
 		 * 当prefixlen为31时，只有一个比特位参与，所以在子网内只有两个地址。
 		 * clear比特位的地址表示网络地址，set比特位的地址表示主机地址（函数正在配置的地址）。
 		 * 这种情况下需要到这两个地址的路由，而不需要到导出的广播地址的路由。
+		 *
+		 * RTN_UNICAST 该路由是一条到直连或者非直连目的地址的单播路由，添加路由时如果不指定路由类型，那么默认取该值
 		 */
 		fib_magic(RTM_NEWROUTE, dev->flags&IFF_LOOPBACK ? RTN_LOCAL :
 			  RTN_UNICAST, prefix, ifa->ifa_prefixlen, prim);
@@ -491,8 +522,11 @@ static void fib_add_ifaddr(struct in_ifaddr *ifa)
 		/**
 		 * 当prefixlen小于31时，子网内包含的地址数大于或等于四个，由于本地地址、网络地址和广播地址只占用其中三个，因而子网内还可以包含其他地址。
 		 * 这时内核添加一条到导出的广播地址的路由及一条到导出的网段地址的路由。
+		 *
+		 * 旗帜就是添加 10.0.1.255/32和10.0.1.0/32 一个主机位全是255一个主机位是0的两个广播地址
+		 * RTN_BROADCAST 该该路由项的目的地址是一个广播地址
 		 */
-		if (ifa->ifa_prefixlen < 31) {
+		if (ifa->ifa_prefixlen < 31) { // 自动添加一个广播路由 和网段地址路由
 			fib_magic(RTM_NEWROUTE, RTN_BROADCAST, prefix, 32, prim);
 			fib_magic(RTM_NEWROUTE, RTN_BROADCAST, prefix|~mask, 32, prim);
 		}
@@ -567,6 +601,7 @@ static void fib_del_ifaddr(struct in_ifaddr *ifa)
 		 * 多数情况下，当删除一个第二IP地址时，路由子系统只需要删除到该IP地址的路由，而不删除到网段地址和广播地址的路由，因为主IP地址（以及其它可能存在的第二IP地址）仍然需要它们。
 		 * 但还可能在删除一个第二IP地址时，不需要删除到该IP地址的路由：例如，当管理员配置的一个IP地址具有两个不同的网络掩码。
 		 */
+		 // 这里判断地址是否还在本地路由表里 如果不在了就清理路由表;
 		if (inet_addr_type(ifa->ifa_local) != RTN_LOCAL) {
 			/* And the last, but not the least thing.
 			   We must flush stray FIB entries.
@@ -590,13 +625,19 @@ static void fib_del_ifaddr(struct in_ifaddr *ifa)
 /**
  * 通过调用fib_sync_down来禁止输入参数dev上的IP协议。
  * 当删除的路由项数量为正值时（通过fib_sync_down的返回值判断），该函数也立即flush路由表。
+ *
+ * force 0:一个IP地址已经被删除
+ * force 1:一个设备已经被关闭
+ * force 2:一个设备已经被注销
+ * 当force为0时，处理函数fib_sync_down就删除所有合法的路由表项，除了通向本地配置地址的路由表项（即路由项scope为RT_SCOPE_HOST）.
+ * 当force为1或者2时，处理函数删除所有合法的路由表项，而不管路由scope
  */
 static void fib_disable_ip(struct net_device *dev, int force)
 {
 	if (fib_sync_down(0, dev, force))
 		fib_flush();
-	rt_cache_flush(0);
-	arp_ifdown(dev);
+	rt_cache_flush(0);// 刷新路由器缓存
+	arp_ifdown(dev);// 应该是处理arp相关数据
 }
 
 /**
@@ -652,11 +693,17 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 		/**
 		 * 当一个设备注销时，从路由表（包括路由缓存）删除使用该设备的所有路由项。
 		 * 如果多路径路由项的下一跳中至少有一个使用该设备，则该路由项也被删除。
+		 *
+		 * 注销一个设备和关闭一个设备对路由表产生不同的影响。
+		 * 注销设备的原因包括用户从内核中删除该设备的驱动程序,或拔出一块热插拔设备，比如PCMCIA以太网卡。
+		 * 关闭设备的原因包括用户拔出网线或发出一个管理命令关闭设备。
+		 *
+		 * 具体啥关闭和注销的区别看 fib_add_ifaddr.jpg
 		 */
 		fib_disable_ip(dev, 2);
 		return NOTIFY_DONE;
 	}
-
+        //如果网络设备没有IP地址，那么后续无需处理，后面的处理都是和IP地址相关
 	if (!in_dev)
 		return NOTIFY_DONE;
 
@@ -665,6 +712,7 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 		/**
 		 * 当一个设备变为UP时，必须将与该设备上所有IP地址相关的路由表项添加到ip_fib_local_table路由表中。
 		 * 这是通过对该设备上配置的每一个IP地址，都调用fib_add_ifaddr函数来完成的。
+		 * //网卡使能时，根据该网卡的IP地址新建路由，一个网卡可以配置多个IP地址，所以是循环
 		 */
 		for_ifa(in_dev) {
 			fib_add_ifaddr(ifa);
@@ -677,6 +725,7 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 	case NETDEV_DOWN:
 		/**
 		 * 当一个设备变为DOWN时，调用fib_disable_ip从路由表（包括路由缓存）删除使用该设备的所有路由项。
+		 * //网卡禁用时，也会删除相关的路由项
 		 */
 		fib_disable_ip(dev, 0);
 		break;
@@ -685,6 +734,8 @@ static int fib_netdev_event(struct notifier_block *this, unsigned long event, vo
 		/**
 		 * 当一个设备的配置发生变化时，flush路由表缓存。
 		 * 最常见的配置变化是MTU或PROMISCUITY状态被修改。
+		 *
+		 * //当MTU发生变化，或者网络设备发生其它变化时，刷新路由缓存
 		 */
 		rt_cache_flush(0);
 		break;
@@ -709,8 +760,8 @@ void __init ip_fib_init(void)
 	fib_rules_init();
 #endif
 
-	register_netdevice_notifier(&fib_netdev_notifier);
-	register_inetaddr_notifier(&fib_inetaddr_notifier);
+	register_netdevice_notifier(&fib_netdev_notifier); // 设备变化
+	register_inetaddr_notifier(&fib_inetaddr_notifier); // ip地址变化
 }
 
 EXPORT_SYMBOL(inet_addr_type);

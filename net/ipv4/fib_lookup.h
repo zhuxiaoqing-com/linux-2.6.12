@@ -10,7 +10,7 @@
  */
 struct fib_alias {
 	/**
-	 * 将与同一个fib_node结构相关联的所有fib_alias实例链接在一起。
+	 * 将与同一个fib_node结构相关联的所有fib_alias实例链接在一起。 其实就是双向链表里面的一个节点
 	 */
 	struct list_head	fa_list;
 	/**
@@ -30,6 +30,8 @@ struct fib_alias {
 	 * 路由的scope。IPv4路由代码中使用的主要scope：
 	 *		RT_SCOPE_NOWHERE:		非法scope。它的字面含义是路由项不通往任何地方，这基本上就意味着没有到达目的地的路由。
 	 *		RT_SCOPE_HOST:			本机范围内的路由。scope为RT_SCOPE_HOST的路由项的例子：为本地接口配置IP地址时自动创建的路由表项。
+        // 当为网络设备的本地接口配置IP地址时，会自动生成（或“派生”）两个特殊的路由表项，它们的目标地址分别是该接口所在网络的网络地址和子网广播地址，
+        //且这两个路由项的作用域都被设置为RT_SCOPE_LINK，表明它们仅适用于直接连接的本地网络内的通信。
 	 *		RT_SCOPE_LINK:			为本地接口配置地址时，派生的目的地为本地网络地址（由网络掩码定义）和子网广播地址的路由表项的scope就是RT_SCOPE_LINK。
 	 *		RT_SCOPE_UNIVERSE:		该scope被用于所有的通往远程非直连目的地的路由表项（也就是需要一个下一跳网关的路由项）。
 	 */

@@ -53,10 +53,10 @@ struct nlmsghdr
 #define NLM_F_DUMP	(NLM_F_ROOT|NLM_F_MATCH)
 
 /* Modifiers to NEW request */
-#define NLM_F_REPLACE	0x100	/* Override existing		*/
-#define NLM_F_EXCL	0x200	/* Do not touch, if it exists	*/
-#define NLM_F_CREATE	0x400	/* Create, if it does not exist	*/
-#define NLM_F_APPEND	0x800	/* Add to end of list		*/
+#define NLM_F_REPLACE	0x100	/* Override existing		已经存在则替换*/
+#define NLM_F_EXCL	0x200	/* Do not touch, if it exists	已经存在,则不执行任何操作  不存在创建*/
+#define NLM_F_CREATE	0x400	/* Create, if it does not exist	 不存在 创建,存在就失败*/
+#define NLM_F_APPEND	0x800	/* Add to end of list		应该将新对象添加到列表的末尾，而不是尝试替换或更新现有对象。这在处理列表或集合时特别有用，*/
 
 /*
    4.4BSD ADD		NLM_F_CREATE|NLM_F_EXCL

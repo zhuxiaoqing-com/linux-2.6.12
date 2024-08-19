@@ -3194,6 +3194,7 @@ int __init ip_rt_init(void)
 
 	/**
 	 * 创建用于分配路由缓存元素的内存池。
+	 * https://blog.csdn.net/tqyou85/article/details/5772376
 	 */
 	ipv4_dst_ops.kmem_cachep = kmem_cache_create("ip_dst_cache",
 						     sizeof(struct rtable),
@@ -3203,9 +3204,11 @@ int __init ip_rt_init(void)
 	if (!ipv4_dst_ops.kmem_cachep)
 		panic("IP: failed to allocate ip_dst_cache\n");
 
+    //  //计算出最大可需要的内存空间 num_physpages:系统中总的物理页面数量。
 	goal = num_physpages >> (26 - PAGE_SHIFT);
 	if (rhash_entries)
 		goal = (rhash_entries * sizeof(struct rt_hash_bucket)) >> PAGE_SHIFT;
+    // //该循环计算出此内存空间，需要的最大的order数
 	for (order = 0; (1UL << order) < goal; order++)
 		/* NOTHING */;
 
@@ -3213,13 +3216,15 @@ int __init ip_rt_init(void)
 	 * 初始化路由缓存
 	 */
 	do {
-		rt_hash_mask = (1UL << order) * PAGE_SIZE /
+		rt_hash_mask = (1UL << order) * PAGE_SIZE / //计算出分配的页面，再乘上页面大小，除以桶大小，计算出共可以有多少个hash桶
 			sizeof(struct rt_hash_bucket);
 		while (rt_hash_mask & (rt_hash_mask - 1))
 			rt_hash_mask--;
+        //分配hash表空间，它共有rt_hash_mask个桶
 		rt_hash_table = (struct rt_hash_bucket *)
 			__get_free_pages(GFP_ATOMIC, order);
 	} while (rt_hash_table == NULL && --order > 0);
+    //上面这个while循环在分配失败后，一直尝试递减order，再尝试分配，直至分配分功或者order为0
 
 	if (!rt_hash_table)
 		panic("Failed to allocate IP route cache hash table\n");
