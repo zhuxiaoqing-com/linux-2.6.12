@@ -2028,16 +2028,16 @@ asmlinkage long sys_socketcall(int call, unsigned long __user *args)
 	
 	switch(call) 
 	{
-		case SYS_SOCKET:
+		case SYS_SOCKET:// 在指明的通信域内产生一个未命名的套接口
 			err = sys_socket(a0,a1,a[2]);
 			break;
-		case SYS_BIND:
+		case SYS_BIND:// 分配一个本地地址给套接字
 			err = sys_bind(a0,(struct sockaddr __user *)a1, a[2]);
 			break;
-		case SYS_CONNECT:
+		case SYS_CONNECT://同外部套接字建立连接
 			err = sys_connect(a0, (struct sockaddr __user *)a1, a[2]);
 			break;
-		case SYS_LISTEN:
+		case SYS_LISTEN://套接口准备节后连接请求
 			err = sys_listen(a0,a1);
 			break;
 		case SYS_ACCEPT:

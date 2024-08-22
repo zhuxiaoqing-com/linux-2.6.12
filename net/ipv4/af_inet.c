@@ -481,6 +481,7 @@ int inet_bind(struct socket *sock, struct sockaddr *uaddr, int addr_len)
 	if (chk_addr_ret == RTN_MULTICAST || chk_addr_ret == RTN_BROADCAST)
 		inet->saddr = 0;  /* Use device */
 
+        // inetsw[]
 	/* Make sure we are allowed to bind here. */
 	/* 调用传输层的get_port来进行地址绑定。如tcp_v4_get_port或udp_v4_get_port */
 	if (sk->sk_prot->get_port(sk, snum)) {
