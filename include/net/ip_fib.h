@@ -322,12 +322,14 @@ static inline struct fib_table *fib_new_table(int id)
 
 /**
  * 用于路由表的查找。
+ * 成功返回0
  */
 static inline int fib_lookup(const struct flowi *flp, struct fib_result *res)
 {
 	/**
 	 * 当不支持策略路由时，直接调用本地路由和主路由的搜索函数。
 	 * IPV4的搜索函数是fn_hash_lookup。
+	 * fn_hash_lookup
 	 */
 	if (ip_fib_local_table->tb_lookup(ip_fib_local_table, flp, res) &&
 	    ip_fib_main_table->tb_lookup(ip_fib_main_table, flp, res))

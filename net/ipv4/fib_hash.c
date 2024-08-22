@@ -49,7 +49,7 @@ static kmem_cache_t *fn_hash_kmem;
 static kmem_cache_t *fn_alias_kmem;
 
 /**
- * 一条路由表项。
+ * 一条路由表项。 表明一个目的地子网
  * 例如，该数据结构用于存储由route add或ip route add命令添加一条路由时生成的信息。
  * 内核路由项中每一个唯一的目的网络对应一个fib_node实例。目的网络相同但其它配置参数不同的路由项共享同一个fib_node实例。
  */
@@ -62,11 +62,14 @@ struct fib_node {
 	/**
 	 * 同一网段内的所有路由项。 到达同一目的网段但诸如TOS等参数不同的路由表项是通过fib_alias实例来区分的。
 	 * 每个fib_node结构与包含一个或多个fib_alias结构的链表相关联。fn_alias指针指向该链表的头部。
+	 *到达同一个子网，可能有多条不同的路由
+	 * fib_alias先以TOS递增顺序排序，tos一样的以fib_protocol字段递增顺序排序
 	 */
 	struct list_head	fn_alias;
 	/**
 	 * 关键字，对应路由网段。
 	 * 这是路由项的前缀（或网络地址，用路由项的netmask字段来表示）。该字段被用作查找路由表时的搜索key。
+	 * ip地址的网络字段;不包含主机地址
 	 */
 	u32			fn_key;
 };
@@ -342,6 +345,7 @@ fn_hash_lookup(struct fib_table *tb, const struct flowi *flp, struct fib_result 
 			 * 一个fib_node覆盖了同一子网内的所有路由项，但这些路由项在诸如TOS等其他字段上可能不同。
 			 * 现在，如果fn_hash_lookup函数找到了与搜索key k匹配的fib_node，它还需要检查每一个潜在的路由项，来查找与输入参数flp中其他搜索字段相匹配的路由。
 			 * 这个详细检查是由fib_semantic_match来完成的
+			 * 遍历同一个node里面的 fib_alias
 			 */
 			err = fib_semantic_match(&f->fn_alias,
 						 flp, res,

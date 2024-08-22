@@ -16,6 +16,8 @@
  */
 struct flowi {
 	/**
+	 * Egress：指的是数据流出网络或系统的过程。在网络安全和Kubernetes等上下文中，Egress规则用于控制哪些流量可以从内部网络流向外部网络。
+    Ingress：与Egress相反，Ingress指的是数据流入网络或系统的过程。在Kubernetes中，Ingress是一种API对象，用于将外部HTTP(S)流量路由到集群内的服务。
 	 * Egress设备ID和ingress设备ID。
 	 */
 	int	oif;
@@ -42,6 +44,8 @@ struct flowi {
 		struct {
 			__u16			daddr;
 			__u16			saddr;
+          //这些变量被 netfilter 使用（防火墙代码）,策略路由使用该字段来确定对入流量和出流量的路由应当使用哪一张路由表。
+          //	 * 为0表示不存在防火墙标签。
 			__u32			fwmark;
 			__u8			scope;
 		} dn_u;

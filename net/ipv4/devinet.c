@@ -1032,7 +1032,7 @@ static int inetdev_event(struct notifier_block *this, unsigned long event,
 		if (dev->mtu >= 68)
 			break;
 		/* MTU falled under 68, disable IP */
-	case NETDEV_UNREGISTER:
+	case NETDEV_UNREGISTER: // 禁用该设备上的IP协议
 		inetdev_destroy(in_dev);
 		break;
 	case NETDEV_CHANGENAME:

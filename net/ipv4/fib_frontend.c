@@ -180,11 +180,21 @@ unsigned inet_addr_type(u32 addr)
 /**
  * 对从一个给定设备接收到的报文的源IP地址检验，检测企图的IP欺骗。
  * 而且还要在使能非对称路由情况下，确保报文的源IP地址通过该报文接收接口是可达的
+ * https://blog.csdn.net/mrpre/article/details/78041535
+ * return <=0 error true:1
  */
 int fib_validate_source(u32 src, u32 dst, u8 tos, int oif,
 			struct net_device *dev, u32 *spec_dst, u32 *itag)
 {
 	struct in_device *in_dev;
+
+//组装查找key
+//注意源地址和目的地址互换，然后查路由之所以何种方式查路由，是有一定意图的。
+//首先valid_source顾名思义，就是看源地址是否有效，说明才是有效，看我有没有到你的路由
+//如果我有到你的路由，好吧，暂且认为你有效。如果没有到你的路由，而你却偏偏给我发了一个报文
+//那么我认为你是伪造原地址了。(该逻辑的前提是“对称路由”，即连在相同网络中的设备，都有相同的路由)
+//https://blog.csdn.net/mrpre/article/details/78041535
+
 	struct flowi fl = { .nl_u = { .ip4_u =
 				      { .daddr = src,
 					.saddr = dst,
@@ -198,35 +208,49 @@ int fib_validate_source(u32 src, u32 dst, u8 tos, int oif,
 	rcu_read_lock();
 	in_dev = __in_dev_get(dev);
 	if (in_dev) {
+//入接口没有ip地址 no_addr =true=1
 		no_addr = in_dev->ifa_list == NULL;
+        //该接口开启防护，rpf = 1
+//纯复制而已....
 		rpf = IN_DEV_RPFILTER(in_dev);
 	}
 	rcu_read_unlock();
 
 	if (in_dev == NULL)
 		goto e_inval;
-
+//........又查了一次路由
+//如果没有查到，即我没有到你的路由goto last_resort;在 last_resort中判断if (rpf)，即判断是否开启了防护
 	if (fib_lookup(&fl, &res))
 		goto last_resort;
+    //如果查询的结果不是RTN_UNICAST,不行。你这个报文到这是RTN_UNICAST的，而我到你却不是RTN_UNICAST的，扔掉
 	if (res.type != RTN_UNICAST)
 		goto e_inval_res;
 	*spec_dst = FIB_RES_PREFSRC(res);
 	fib_combine_itag(itag, &res);
+    //如果我查询的出接口，和你报文的入接口时一个，那么ok，我认为你是合法的。
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 	if (FIB_RES_DEV(res) == dev || res.fi->fib_nhs > 1)
 #else
 	if (FIB_RES_DEV(res) == dev)
 #endif
-	{
+	{// 成功返回
 		ret = FIB_RES_NH(res).nh_scope >= RT_SCOPE_HOST;
 		fib_res_put(&res);
 		return ret;
 	}
+
+//到这步了，表示查询到了我到你的路由，但是出接口和你入接口不匹配
 	fib_res_put(&res);
+//我的入接口压根没有ip地址，你怎么可能发给我的?扔了
 	if (no_addr)
 		goto last_resort;
+    //我的入接口有ip，但是我开启了攻击防护，我认为“我发给你的出接口和你发给我的入接口不匹配”这个行为，是攻击行为，扔掉
 	if (rpf)
 		goto e_inval;
+
+    //到这表示，我没有开启安全防护，入接口有ip，而你给我的报文不是从这我查询的出接口出去的
+//勉强通过，不过我得看看是否可以从我查询的出接口，有到你的路由，即指定出接口查询路由。如果查询成功，就表示，
+//从你这个入口出去，其实也可以到达你，所以算了，放过你吧，不扔掉你了。
 	fl.oif = dev->ifindex;
 
 	ret = 0;

@@ -162,18 +162,39 @@ static int rt_garbage_collect(void);
 
 /**
  * IPV4与路由子系统之间的接口。
+ * 结构体通常在网络层用于定义如何管理不同类型的路由项，包括它们的创建、检查、销毁、更新等。
  */
 static struct dst_ops ipv4_dst_ops = {
-	.family =		AF_INET,
+	.family =		AF_INET, // 指定了这个路由项家族为 AF_INET，即 IPv4 地址家族。
+        /**
+         * 指定了网络层协议为 ETH_P_IP，这是一个以太网类型值，用于表示以太网帧中的 IP 数据包。这里使用 __constant_htons 宏来确保这个值在网络字节序上正确表示，
+         * 尽管对于协议类型来说，通常不需要在单个系统上改变字节序（因为协议类型是在设计和实现时就确定的），但这个宏可能是一个习惯用法或者为了与其他系统保持一致性。
+         */
 	.protocol =		__constant_htons(ETH_P_IP),
-	.gc =			rt_garbage_collect,
-	.check =		ipv4_dst_check,
-	.destroy =		ipv4_dst_destroy,
-	.ifdown =		ipv4_dst_ifdown,
-	.negative_advice =	ipv4_negative_advice,
-	.link_failure =		ipv4_link_failure,
-	.update_pmtu =		ip_rt_update_pmtu,
-	.entry_size =		sizeof(struct rtable),
+	.gc =			rt_garbage_collect, //负责垃圾回收。当子系统通过dst_alloc分配一个新的缓存表项，且该函数发现内存不够时就进行垃圾回收.
+	.check =		ipv4_dst_check, // 指定了检查函数为 ipv4_dst_check，这个函数用于在路由项被使用前进行验证，确保其仍然有效。
+        /**
+         * 该函数被dst_destroy调用
+         * DST用dst_destroy函数来删除一个dst_entry结构，并将删除通知调用协议，以便调用协议先做一些必要的清理工作；
+         * 例如：IPv4函数ipv4_dst_destroy使用该通知来释放对其他数据结构的引用
+         */
+	.destroy =		ipv4_dst_destroy, // 这个函数负责在路由项不再需要时释放其占用的资源。。
+    /**
+     * 该函数被dst_ifdown调用，当一个设备被关闭或注销时，DST子系统自己会调用dst_ifdown。对每一个受影响的缓存路由项都要调用该函数一次。
+     * ipv4_dst_ifdown用一个指向回环设备的指针来替换rtable中指向设备IP配置的idev指针，这是因为回环设备总是存在的;
+     */
+	.ifdown =		ipv4_dst_ifdown, //指定了当网络接口关闭时应该调用的函数为 ipv4_dst_ifdown，这个函数负责处理与接口关闭相关的路由项清理工作。
+        /**
+         * 该函数被DST函数dst_negative_advice调用，dst_negative_advice用于向DST通知某个dst_entry实例出现问题。
+         * 例如,当TCP检测一次写操作超时，就使用dst_negative_advice
+         */
+	.negative_advice =	ipv4_negative_advice, // 指定了当路由查找失败时应该采取的策略或通知的函数为 ipv4_negative_advice，这通常与路由缓存中的负向缓存（即不存在的路由）相关。
+        /**
+         * 该函数被DST函数dst_link_failure调用，由于目的地不可到达而出现封包传输问题时，就调用dst_link_failure
+         */
+	.link_failure =		ipv4_link_failure,//指定了当链路故障时应该调用的函数为 ipv4_link_failure，这个函数负责处理与链路故障相关的路由项更新或清理工作。
+	.update_pmtu =		ip_rt_update_pmtu,// 指定了更新路径MTU（最大传输单元）的函数为 ip_rt_update_pmtu，这个函数在收到关于路径MTU变化的通知时更新路由项的MTU信息
+	.entry_size =		sizeof(struct rtable),//指定了路由项结构体 struct rtable 的大小，这是为了允许 dst_ops 结构体知道如何为路由项分配足够的内存。
 };
 
 #define ECN_OR_COST(class)	TC_PRIO_##class
@@ -217,6 +238,7 @@ struct rt_hash_bucket {
 	spinlock_t	lock;
 } __attribute__((__aligned__(8)));
 
+// 路由缓存
 static struct rt_hash_bucket 	*rt_hash_table;
 /**
  * 路由缓存容量，依赖于主机可用的物理内存的大小
@@ -474,20 +496,24 @@ static __inline__ void rt_free(struct rtable *rt)
 
 static __inline__ void rt_drop(struct rtable *rt)
 {
-	ip_rt_put(rt);
+	ip_rt_put(rt);//其实是调用了 dst_release
 	call_rcu_bh(&rt->u.dst.rcu_head, dst_rcu_free);
 }
 
 static __inline__ int rt_fast_clean(struct rtable *rth)
 {
+    //非常积极地杀死广播/组播条目，如果它们在哈希表中碰撞更多有用的条目
 	/* Kill broadcast/multicast entries very aggresively, if they
 	   collide in hash table with more useful entries */
 	return (rth->rt_flags & (RTCF_BROADCAST | RTCF_MULTICAST)) &&
 		rth->fl.iif && rth->u.rt_next;
 }
 
+
 static __inline__ int rt_valuable(struct rtable *rth)
 {
+    // RTCF_REDIRECTED 此标志位表示路由表项已经因为接收到ICMP重定向消息而被修改或更新。
+    // RTCF_NOTIFY 需要某种形式的通知或特殊处理
 	return (rth->rt_flags & (RTCF_REDIRECTED | RTCF_NOTIFY)) ||
 		rth->u.dst.expires;
 }
@@ -505,12 +531,17 @@ static int rt_may_expire(struct rtable *rth, unsigned long tmo1, unsigned long t
 		goto out;
 
 	ret = 1;
+    // 检测是否已经过期
 	if (rth->u.dst.expires &&
-	    time_after_eq(jiffies, rth->u.dst.expires))
+	    time_after_eq(jiffies, rth->u.dst.expires))// 当前时间>expires 说明还没过期
 		goto out;
 
 	age = jiffies - rth->u.dst.lastuse;
 	ret = 0;
+    /**
+     * if ((age > tmo1 || rt_fast_clean(rth)) && (age > tmo2 || !rt_valuable(rth)))
+     * 才执行清理操作
+     */
 	if ((age <= tmo1 && !rt_fast_clean(rth)) ||
 	    (age <= tmo2 && rt_valuable(rth)))
 		goto out;
@@ -618,6 +649,7 @@ static void rt_check_expire(unsigned long dummy)
 /**
  * 刷新路由缓存。并不被直接调用。
  * 一般由rt_cache_flush函数调用。
+ * 刷新指的是直接把缓存清零
  */
 static void rt_run_flush(unsigned long dummy)
 {
@@ -761,7 +793,7 @@ static int rt_garbage_collect(void)
 	 */
 	goal = atomic_read(&ipv4_dst_ops.entries) -
 		(ip_rt_gc_elasticity << rt_hash_log);/* 超过ip_rt_gc_elasticity*(2^rt_hash_log)时，其缺省值为哈希表的大小乘以8，认为缓存有变大的风险 */
-	if (goal <= 0) {/* 缓存有变大的风险，设置更为激进的策略 */
+	if (goal <= 0) {/* 缓存有变大的风险，设置更为激进的策略 这里应该是小于需要gc的数目 */
 		if (equilibrium < ipv4_dst_ops.gc_thresh)
 			equilibrium = ipv4_dst_ops.gc_thresh;/* 保留gc_thresh个缓存项。 */
 		goal = atomic_read(&ipv4_dst_ops.entries) - equilibrium;
@@ -902,7 +934,7 @@ static int rt_intern_hash(unsigned hash, struct rtable *rt, struct rtable **rp)
 {
 	struct rtable	*rth, **rthp;
 	unsigned long	now;
-	struct rtable *cand, **candp;
+	struct rtable *cand, **candp;// cand当前值  candp当前值的上一个值
 	u32 		min_score;
 	int		chain_length;
 	int attempts = !in_softirq();
@@ -942,7 +974,7 @@ restart:
 			rcu_assign_pointer(rt_hash_table[hash].chain, rth);
 
 			rth->u.dst.__use++;
-			dst_hold(&rth->u.dst);
+			dst_hold(&rth->u.dst); // 递增或递减一个dst_entry的引用计数
 			rth->u.dst.lastuse = now;
 			spin_unlock_bh(&rt_hash_table[hash].lock);
 
@@ -1809,7 +1841,7 @@ static int ip_route_input_slow(struct sk_buff *skb, u32 daddr, u32 saddr,
 	 *	Now we are ready to route packet.
 	 */
 	/**
-	 * 查找路由表是由fib_lookup来完成
+	 * 查找路由表是由fib_lookup来完成 成功返回0
 	 */
 	if ((err = fib_lookup(&fl, &res)) != 0) {
 		/**
@@ -1900,8 +1932,9 @@ static int ip_route_input_slow(struct sk_buff *skb, u32 daddr, u32 saddr,
 	 * 当ip_forward看到RTCF_DOREDIRECT标志后，向外发送该ICMP消息。
 	 */
 	if (err)
-		flags |= RTCF_DIRECTSRC;
+		flags |= RTCF_DIRECTSRC; // 该标志主要用于告诉ICMP代码，不应当对地址掩码请求消息作出回应。
 
+    // 输出设备等于输入设备 并且在同一个子网; 直接发送 RTCF_DOREDIRECT 路由重定向
 	if (out_dev == in_dev && err && !(flags & (RTCF_NAT | RTCF_MASQ)) &&
 	    (IN_DEV_SHARED_MEDIA(out_dev) ||
 	     inet_addr_onlink(out_dev, saddr, FIB_RES_GW(res))))
@@ -1920,7 +1953,8 @@ static int ip_route_input_slow(struct sk_buff *skb, u32 daddr, u32 saddr,
 		goto e_nobufs;
 
 	atomic_set(&rth->u.dst.__refcnt, 1);
-	rth->u.dst.flags= DST_HOST;
+	rth->u.dst.flags= DST_HOST; // 被TCP使用，表示主机路由（即它不是到网络或到一个广播/多播地址的路由）。
+    //  DST_NOXFRM，DST_NOPOLICY和DST_NOHASH只用于IPsec。
 	if (in_dev->cnf.no_policy)
 		rth->u.dst.flags |= DST_NOPOLICY;
 	if (in_dev->cnf.no_xfrm)
@@ -2601,6 +2635,26 @@ e_nobufs:
 }
 
 /**
+ * 在计算机网络和操作系统中，RTO_ONLINK 标识是一个有趣的特性，它用于优化路由查找过程，特别是在处理直接连接（直连）的目的地时。
+ * 这个标识虽然通过 TOS（Type of Service，服务类型）字段的某个未使用位来传递，但实际上与 IP 包头中的 TOS 字段的传统用途（如指定网络服务的优先级）无关。
+
+RTO_ONLINK 标识的作用
+优化路由查找：当 RTO_ONLINK 标识被设置时，它告诉路由查找算法目的地是直接相连的，因此不需要进行复杂的路由查找过程。这可以显著提高路由查找的效率，特别是在大型网络中。
+减少路由表搜索：由于知道目的地是直接相连的，路由查找算法可以直接跳到本地链路的路由表项，而无需遍历整个路由表。
+用于特定协议：如 ARP、Raw IP 和 UDP，在发送数据包到直连目的地时，可以使用这个标识来优化性能。
+如何设置 RTO_ONLINK 标识
+ARP：当管理员手动配置 ARP 映射时，如果 IP 地址属于本地子网，内核会自动设置 RTO_ONLINK 标识。这确保了只有本地子网的 IP 地址才能被添加到 ARP 缓存中。
+Raw IP 和 UDP：在发送数据包时，如果应用程序知道目的地是直接相连的，可以通过设置 MSG_DONTROUTE 套接字选项来请求内核不执行路由查找。
+ 这实际上是在告诉内核，数据包应该直接发送到指定的网络接口，而不需要查找路由。虽然 MSG_DONTROUTE 不直接设置 RTO_ONLINK 标识，但它背后的逻辑是类似的，即优化对直连目的地的数据包发送。
+路由缓存和 RTO_ONLINK
+当路由查找成功并确定目的地是直接相连的，相关的路由缓存表项会保存 RTO_ONLINK 标识。这样，在未来的数据包发送中，如果目的地相同，路由查找过程可以更快地决定使用本地链路的路由表项，
+ 而无需再次执行完整的路由查找。
+
+总结
+RTO_ONLINK 标识是一个用于优化路由查找过程的内部机制，特别是在处理直接连接的目的地时。
+ 它通过 TOS 字段的一个未使用位来传递，但在路由查找和路由缓存管理中发挥着重要作用。
+ 通过减少不必要的路由查找，它可以提高网络性能，特别是在大型和复杂的网络环境中。
+
  * 出包路由查找。
  *		rp:		当程序返回成功时，*rp指向与搜索key flp相匹配的缓存表项。
  *		flp:	搜索key。
@@ -2628,7 +2682,12 @@ int __ip_route_output_key(struct rtable **rp, const struct flowi *flp)
 			 * 查找时的RTO_ONLINK标志可通过下面协议来设置：
 			 * 		ARP:			当管理员手工配置一个ARP映射时，内核确保该IP地址是本地配置子网内的地址。
 			 * 		Raw IP和UDP:	当通过一个套接字发送数据时，用户可以设置MSG_DONTROUTE标志。当应用程序从一个已知接口向直连目的地（不需要网关）发送报文时使用该标志，告诉内核不需要确定出设备。在路由协议和诊断应用程序中使用这种发送方式。
+			 *
+			 * 	1.rth->fl.fl4_tos ^ flp->fl4_tos 进行异或 保留两个tos不一样的;
+			 * 	然后 &  (IPTOS_RT_MASK | RTO_ONLINK) 有这两个标识其中之一的 true
+			 * 	最后再! 就是反转; 如果两个tos里要么都有 (IPTOS_RT_MASK | RTO_ONLINK) 要么都没有最后的结果才是false
 			 */
+			 //^ :两个位都为 0 时结果为 0,两个位都为 1 时结果为 0,否则结果为 1
 		    !((rth->fl.fl4_tos ^ flp->fl4_tos) & /* 路由缓存表项的TOS与搜索key中的TOS匹配。 */
 			    (IPTOS_RT_MASK | RTO_ONLINK))) {/* 当路由缓存表项和搜索key都设置了RTO_ONLINK标志，或者都没有设置。 */
 			rth->u.dst.lastuse = jiffies;
@@ -3233,6 +3292,7 @@ int __init ip_rt_init(void)
 	       rt_hash_mask,
 	       (long) (rt_hash_mask * sizeof(struct rt_hash_bucket)) / 1024);
 
+    // 该容量以2为对数所得的值
 	for (rt_hash_log = 0; (1 << rt_hash_log) != rt_hash_mask; rt_hash_log++)
 		/* NOTHING */;
 

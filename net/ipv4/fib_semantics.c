@@ -343,6 +343,7 @@ void rtmsg_fib(int event, u32 key, struct fib_alias *fa,
 
 /* Return the first fib alias matching TOS with
  * priority less than or equal to PRIO.
+ *
  */
 struct fib_alias *fib_find_alias(struct list_head *fah, u8 tos, u32 prio)
 {
@@ -958,10 +959,13 @@ int fib_semantic_match(struct list_head *head, const struct flowi *flp,
 					 */
 					if (nh->nh_flags&RTNH_F_DEAD)
 						continue;
+                    // 下一跳应该是要出口吧 没有出口表示肯定要break
 					if (!flp->oif || flp->oif == nh->nh_oif)
 						break;
 				}
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
+                // nhsel是for_nexthops(fi) 宏里面的;表示遍历到第几个了;
+                // nhsel < fi->fib_nhs 说明找到了;提前跳出了 否则就继续遍历下一个node
 				if (nhsel < fi->fib_nhs) {
 					nh_sel = nhsel;
 					goto out_fill_res;
@@ -979,9 +983,9 @@ int fib_semantic_match(struct list_head *head, const struct flowi *flp,
 				return -EINVAL;
 			};
 		}
-		return err;
+		return err; // <0 根据路由scope 不能访问返回error
 	}
-	return 1;
+	return 1; // 搜索不到
 
 out_fill_res:
 	res->prefixlen = prefixlen;
@@ -990,7 +994,7 @@ out_fill_res:
 	res->scope = fa->fa_scope;
 	res->fi = fa->fa_info;
 	atomic_inc(&res->fi->fib_clntref);
-	return 0;
+	return 0; // 搜索到了返回0
 }
 
 /* Find appropriate source address to this destination */

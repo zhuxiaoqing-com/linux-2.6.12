@@ -331,7 +331,7 @@ static void fib_rules_detach(struct net_device *dev)
 	for (r=fib_rules; r; r=r->r_next) {
 		if (r->r_ifindex == dev->ifindex) {
 			write_lock_bh(&fib_rules_lock);
-			r->r_ifindex = -1;
+			r->r_ifindex = -1;//表示禁止该规则
 			write_unlock_bh(&fib_rules_lock);
 		}
 	}
@@ -344,7 +344,7 @@ static void fib_rules_attach(struct net_device *dev)
 	for (r=fib_rules; r; r=r->r_next) {
 		if (r->r_ifindex == -1 && strcmp(dev->name, r->r_ifname) == 0) {
 			write_lock_bh(&fib_rules_lock);
-			r->r_ifindex = dev->ifindex;
+			r->r_ifindex = dev->ifindex; // 设备全局唯一的设备ID。在每个设备注册时，调用dev_new_index生成。
 			write_unlock_bh(&fib_rules_lock);
 		}
 	}
