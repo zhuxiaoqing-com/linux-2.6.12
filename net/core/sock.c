@@ -1227,7 +1227,11 @@ void sock_init_data(struct socket *sock, struct sock *sk)
 	sk->sk_send_head	=	NULL;
 
 	init_timer(&sk->sk_timer);
-	
+
+    /**
+     * 当使用GFP_KERNEL进行内存分配时，如果当前系统内存不足，内核会尝试通过睡眠（即让出CPU，进入等待状态）来等待内存变得可用。
+     * 这种机制允许内核在内存不足时不会立即失败，而是有机会等待更多的内存被释放或分配。
+     */
 	sk->sk_allocation	=	GFP_KERNEL;
 	sk->sk_rcvbuf		=	sysctl_rmem_default;
 	sk->sk_sndbuf		=	sysctl_wmem_default;

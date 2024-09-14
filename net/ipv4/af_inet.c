@@ -315,6 +315,21 @@ static int inet_create(struct socket *sock, int protocol)
 			inet->hdrincl = 1;
 	}
 
+    /**
+     * PMTU（Path Maximum Transmission Unit）即路径最大传输单元，是指在IP网络中，从源主机到目标主机之间路径上所有链路中能够传输的最大数据报（packet）大小（以字节为单位）。
+     * 在IP网络中，数据报在传输过程中可能会经过多个网络段，每个网络段可能有不同的MTU（Maximum Transmission Unit，最大传输单元）值。
+     * MTU是指一个网络层的数据包能够传输的最大尺寸，它限制了能够在这个网络上传输的最大IP数据包的大小。
+
+由于不同网络段的MTU可能不同，因此从源主机到目标主机之间的路径上可能存在MTU的瓶颈。为了确保数据报能够顺利传输，网络中的设备（如路由器）会使用PMTU发现机制来找出路径上的最小MTU，即PMTU。
+     这样，源主机就可以根据PMTU来调整发送数据报的大小，以避免数据报在传输过程中被分片（fragmentation）或丢弃。
+PMTU发现机制通常是通过ICMP（Internet Control Message Protocol，互联网控制消息协议）消息来实现的。
+     当数据报因为太大而无法通过某个网络段时，该网络段上的设备会向源主机发送一个ICMP“需要分片但DF位被设置”消息（ICMP Type 3, Code 4），表明数据报太大而无法通过。
+     源主机在收到这样的消息后，会减小数据报的大小，并重新发送。这个过程可能会重复多次，直到找到可以成功传输数据报的最大大小，即PMTU。
+需要注意的是，虽然PMTU发现机制可以提高网络传输的效率，但它并不是强制性的。有些网络或设备可能不支持PMTU发现，或者由于安全等原因禁用了ICMP消息。
+     在这种情况下，网络管理员可能需要手动配置MTU值来确保网络的正常运行。
+
+此外，随着IPv6的普及，PMTU发现机制在IPv6中也得到了支持。与IPv4类似，IPv6中的设备也会使用ICMPv6消息来实现PMTU发现。
+     */
 	if (ipv4_config.no_pmtu_disc)/* 是否支持PMTU */
 		inet->pmtudisc = IP_PMTUDISC_DONT;
 	else
