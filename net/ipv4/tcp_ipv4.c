@@ -185,6 +185,7 @@ void tcp_bind_hash(struct sock *sk, struct tcp_bind_bucket *tb,
 	tcp_sk(sk)->bind_hash = tb;
 }
 
+// sk不能复用端口|| sk2不能复用端口||sk2在TCP_LISTEN状态下; 就需要判断两个的address是否一样;一样的话就不能进行绑定端口
 static inline int tcp_bind_conflict(struct sock *sk, struct tcp_bind_bucket *tb)
 {
 	const u32 sk_rcv_saddr = tcp_v4_rcv_saddr(sk);
@@ -194,20 +195,20 @@ static inline int tcp_bind_conflict(struct sock *sk, struct tcp_bind_bucket *tb)
 
 	sk_for_each_bound(sk2, node, &tb->owners) {
 		if (sk != sk2 &&
-		    !tcp_v6_ipv6only(sk2) &&
-		    (!sk->sk_bound_dev_if ||
-		     !sk2->sk_bound_dev_if ||
-		     sk->sk_bound_dev_if == sk2->sk_bound_dev_if)) {
-			if (!reuse || !sk2->sk_reuse ||
+		    !tcp_v6_ipv6only(sk2) && // 检测sk2是否不仅仅是IPv6套接字
+		    (!sk->sk_bound_dev_if || // 检查网络接口绑定是否相同或都未设置（这通过比较 sk->sk_bound_dev_if 和 sk2->sk_bound_dev_if 实现）。
+		     !sk2->sk_bound_dev_if || // sk_bound_dev_if:如果不为0，则为绑定的网络接口索引，使用此接口输出报文
+		     sk->sk_bound_dev_if == sk2->sk_bound_dev_if)) { // 应该是判断sk和sk2是否绑定的网络接口索引是否一样
+			if (!reuse || !sk2->sk_reuse || // sk不能复用端口|| sk2不能复用端口||sk2在TCP_LISTEN状态下; 就需要判断两个的address是否一样;一样的话就不能进行绑定端口
 			    sk2->sk_state == TCP_LISTEN) {
 				const u32 sk2_rcv_saddr = tcp_v4_rcv_saddr(sk2);
 				if (!sk2_rcv_saddr || !sk_rcv_saddr ||
 				    sk2_rcv_saddr == sk_rcv_saddr)
-					break;
+					break; // 这里break说明Node!= null 就return了
 			}
 		}
 	}
-	return node != NULL;
+	return node != NULL; // true:端口不能复用 false:端口可以复用
 }
 
 /* Obtain a reference to a local port for the given sock,
@@ -272,14 +273,16 @@ static int tcp_v4_get_port(struct sock *sk, unsigned short snum)
 	tb = NULL;
 	goto tb_not_found;
 tb_found:
-	if (!hlist_empty(&tb->owners)) {/* 确定此端口是否有对应的传输控制块 */
-		if (sk->sk_reuse > 1)/* 有传输控制块，但是可以强制复用 */
+	if (!hlist_empty(&tb->owners)) {/* 确定此端口是否有对应的传输控制块 已经有tcp链接在端口上了*/
+		if (sk->sk_reuse > 1)/* 有传输控制块，但是可以强制复用 标识了可以复用端口 目前还没有看见sk_reuse>1的情况*/
 			goto success;
+        /** fastreuse: 标识端口是否能重用	0:已经绑定，不能重用,1:已经绑定，能重用;-1:被客户端动态绑定*/
 		if (tb->fastreuse > 0 &&
 		    sk->sk_reuse && sk->sk_state != TCP_LISTEN) {/* 端口可复用，并且传输控制块不处于侦听状态 */
 			goto success;
-		} else {/* 端口不可复用 */
+		} else {/* 端口不可复用*/
 			ret = 1;
+            // sk不能复用端口|| sk2不能复用端口||sk2在TCP_LISTEN状态下; 就需要判断两个的address是否一样;一样的话就不能进行绑定端口
 			if (tcp_bind_conflict(sk, tb))/* 检测复用端口是否冲突，如果不冲突，则可以复用 */
 				goto fail_unlock;
 		}
@@ -292,9 +295,9 @@ tb_not_found:
 		goto fail_unlock;
 	if (hlist_empty(&tb->owners)) {/* 端口没有传输控制块 */
 		if (sk->sk_reuse && sk->sk_state != TCP_LISTEN)
-			tb->fastreuse = 1;
+			tb->fastreuse = 1;// 如果不在tcp_listen状态下 就将其设置为可以已经绑定可以重用
 		else
-			tb->fastreuse = 0;
+			tb->fastreuse = 0;// sk设置了不能重用端口 或者在TCP_LISTEN状态下设置不能重用端口
 	} else if (tb->fastreuse &&
 		   (!sk->sk_reuse || sk->sk_state == TCP_LISTEN))
 		tb->fastreuse = 0;

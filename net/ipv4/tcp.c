@@ -517,6 +517,9 @@ int tcp_listen_start(struct sock *sk)
 	 * after validation is complete.
 	 */
 	sk->sk_state = TCP_LISTEN;/* 设置控制块的状态 */
+    //如果listen()之前已经bind()过，那么该函数会直接返回0；如果之前未bind()过，
+    //那么该函数会为该监听套接字绑定一个端口，即实现自动绑定。关于端口绑定，可以参
+    //考《TCP之系统调用bind()》
 	if (!sk->sk_prot->get_port(sk, inet->num)) {/* 进行端口绑定 */
 		inet->sport = htons(inet->num);/* 设置网络字节序的端口号 */
 

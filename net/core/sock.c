@@ -1218,6 +1218,7 @@ void sk_stop_timer(struct sock *sk, struct timer_list* timer)
 
 EXPORT_SYMBOL(sk_stop_timer);
 
+//struct socket 是用户空间与内核网络栈交互的接口，而struct sock 是内核中实际处理网络协议栈的核心数据结构。
 void sock_init_data(struct socket *sock, struct sock *sk)
 {
 	skb_queue_head_init(&sk->sk_receive_queue);

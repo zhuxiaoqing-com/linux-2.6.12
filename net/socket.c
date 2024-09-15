@@ -1452,7 +1452,8 @@ asmlinkage long sys_accept(int fd, struct sockaddr __user *upeer_sockaddr, int _
 	 */
 	__module_get(newsock->ops->owner);/* 增加模块引用计数 */
 
-	/* 调用传输层的accept，对TCP来说，是inet_accept */
+    //inet_create ->inet_protosw .prot =&tcp_prot,   .ops =&inet_stream_ops,
+	/* 调用传输层的accept，对TCP来说，是 inet_accept */
 	err = sock->ops->accept(sock, newsock, sock->file->f_flags);
 	if (err < 0)
 		goto out_release;

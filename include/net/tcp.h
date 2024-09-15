@@ -95,7 +95,7 @@ struct tcp_bind_bucket {
 	signed short		fastreuse;
 	/* 存储bhash散列表结点 */
 	struct hlist_node	node;
-	/* 在端口上的传输控制块链表 */
+	/* 在端口上的传输控制块链表 应该指的是已经创建链接的tcp*/
 	struct hlist_head	owners;
 };
 

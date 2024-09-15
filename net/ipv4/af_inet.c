@@ -303,7 +303,7 @@ static int inet_create(struct socket *sock, int protocol)
 	sk->sk_prot = answer_prot;
 	/* 设置是否需要校验和 */
 	sk->sk_no_check = answer_no_check;
-	/* 是否可以重用地址和端口 */
+	/* 是否可以重用地址和端口 目前只有raw标识了INET_PROTOSW_REUSE   tcp和udp标识了INET_PROTOSW_PERMANENT*/
 	if (INET_PROTOSW_REUSE & answer_flags)
 		sk->sk_reuse = 1;
 
@@ -348,17 +348,17 @@ PMTU发现机制通常是通过ICMP（Internet Control Message Protocol，互联
 	/* 设置后备队列接收函数。 */
 	sk->sk_backlog_rcv = sk->sk_prot->backlog_rcv;
 
-	inet->uc_ttl	= -1;
-	inet->mc_loop	= 1;
-	inet->mc_ttl	= 1;
-	inet->mc_index	= 0;
-	inet->mc_list	= NULL;
+	inet->uc_ttl	= -1; // 设置传输控制块中单播的TTL
+	inet->mc_loop	= 1; // 设置传输控制块中组播是否发向回路标志
+	inet->mc_ttl	= 1; // 设置传输控制块中组播的TTL
+	inet->mc_index	= 0; // 设置传输控制块中组播使用的本地设备接口的索引
+	inet->mc_list	= NULL; // 设置传输控制块中组播组列表
 
 #ifdef INET_REFCNT_DEBUG
 	atomic_inc(&inet_sock_nr);
 #endif
 
-	if (inet->num) {/* 如果设置了本地端口号 */
+	if (inet->num) {/* 如果设置了本地端口号 上面SOCK_RAW会设置num TCP和UDP不会设置*/
 		/* It assumes that any protocol which allows
 		 * the user to assign a number at socket
 		 * creation time automatically
@@ -366,7 +366,7 @@ PMTU发现机制通常是通过ICMP（Internet Control Message Protocol，互联
 		 */
 		inet->sport = htons(inet->num);/* 设置网络序的本地端口号 */
 		/* Add to protocol hash chains. */
-		sk->sk_prot->hash(sk);/* 将传输控制块加入到静列表中 */
+		sk->sk_prot->hash(sk);/* 将传输控制块加入到静列表中 tcp是 tcp_v4_hash*/
 	}
 
 	if (sk->sk_prot->init) {/* 调用传输层的初始化回调，对TCP来说，就是tcp_v4_init_sock。UDP没有设置回调 */
@@ -485,7 +485,7 @@ int inet_bind(struct socket *sock, struct sockaddr *uaddr, int addr_len)
 	err = -EINVAL;
 	/**
 	 * 如果状态不为CLOSE，表示套接口已经处于活动状态，不能再绑定
-	 * 或者已经指定了本地端口号，也不能再绑定
+	 * 或者已经指定了本地端口号，也不能再绑定 inet_create方法里面RAW会提前把inet->num设置为protocol
 	 */
 	if (sk->sk_state != TCP_CLOSE || inet->num)
 		goto out_release_sock;
@@ -659,7 +659,9 @@ int inet_accept(struct socket *sock, struct socket *newsock, int flags)
 {
 	struct sock *sk1 = sock->sk;/* 根据套口获得传输层控制块 */
 	int err = -EINVAL;
-	/* 调用传输层的函数inet_csk_accept获得已经完成的连接的传输控制块，即子传输控制块 */
+    // inet_create函数  初始化的数据结构：inet_protosw
+    //inet_create ->inet_protosw .prot =&tcp_prot,   .ops =&inet_stream_ops,
+	/* 调用传输层的函数inet_csk_accept获得已经完成的连接的传输控制块，即子传输控制块  调用的应该是 tcp_accept*/
 	struct sock *sk2 = sk1->sk_prot->accept(sk1, flags, &err);
 
 	if (!sk2)/* 失败返回 */
