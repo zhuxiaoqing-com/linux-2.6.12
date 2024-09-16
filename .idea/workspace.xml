@@ -14,12 +14,6 @@
   <component name="ChangeListManager">
     <list default="true" id="3b4c4f55-f799-4246-956e-390a987f0981" name="Default Changelist" comment="aq">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/include/net/tcp.h" beforeDir="false" afterPath="$PROJECT_DIR$/include/net/tcp.h" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/net/core/sock.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/core/sock.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/net/ipv4/af_inet.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/af_inet.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/net/ipv4/tcp.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/tcp.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/net/ipv4/tcp_ipv4.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/ipv4/tcp_ipv4.c" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/net/socket.c" beforeDir="false" afterPath="$PROJECT_DIR$/net/socket.c" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
